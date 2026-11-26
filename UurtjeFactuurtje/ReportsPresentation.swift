@@ -169,6 +169,15 @@ struct WeekTimeBlock: Identifiable, Equatable, Sendable {
     let endMinuteOfDay: Double
     let style: BlockVisualStyle
     let isEditable: Bool
+
+    func timeRangeText(calendar: Calendar, locale: Locale) -> String {
+        let start = ReportFormatting.timeOfDay(startAt, calendar: calendar, locale: locale)
+        guard isEditable else {
+            return "\(start) - running"
+        }
+        let end = ReportFormatting.timeOfDay(endAt, calendar: calendar, locale: locale)
+        return "\(start) – \(end)"
+    }
 }
 
 struct TimesheetRow: Identifiable, Equatable, Sendable {

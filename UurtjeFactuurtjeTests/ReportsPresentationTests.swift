@@ -550,6 +550,28 @@ extension ReportsPresentationTests {
             // Edit and delete routing from Summary WeekTimeBlock
             track.cancelSheet()
             let weekBlock = try #require(reports.weekDayBlocks.flatMap { $0 }.first)
+            let utc = calendar("UTC")
+            let locale = Locale(identifier: "nl_NL")
+            #expect(weekBlock.timeRangeText(calendar: utc, locale: locale) == "00:33 – 01:03")
+
+            let runningBlock = WeekTimeBlock(
+                id: "running",
+                entryID: UUID(),
+                dayIndex: 0,
+                projectID: beta,
+                taskID: betaTask,
+                projectName: "Beta",
+                taskName: "Other",
+                startAt: 4_400,
+                endAt: 4_700,
+                durationSeconds: 300,
+                startMinuteOfDay: 73,
+                endMinuteOfDay: 78,
+                style: weekBlock.style,
+                isEditable: false
+            )
+            #expect(runningBlock.timeRangeText(calendar: utc, locale: locale) == "01:13 - running")
+
             reports.editWeekBlock(weekBlock)
             if case .correction(let route) = track.sheet, case .edit(let entryID) = route.mode {
                 #expect(entryID == secondID)

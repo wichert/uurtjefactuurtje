@@ -279,9 +279,7 @@ private struct WeekBlockCardView: View {
     }
 
     private var timeRangeText: String {
-        let start = ReportFormatting.timeOfDay(block.startAt, calendar: calendar, locale: locale)
-        let end = ReportFormatting.timeOfDay(block.endAt, calendar: calendar, locale: locale)
-        return "\(start) – \(end)"
+        block.timeRangeText(calendar: calendar, locale: locale)
     }
 
     private var tooltipSummary: String {
