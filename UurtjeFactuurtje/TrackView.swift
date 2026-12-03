@@ -24,7 +24,6 @@ struct TrackView: View {
             }
             TimelineView(.periodic(from: .now, by: 1)) { _ in
                 let totals = Result { try presentation.projectTaskTotals() }
-                let budgetUsage = Result { try model.budgetUsage() }
                 let activeTaskID = presentation.activeTaskID
                 VStack(alignment: .leading, spacing: 8) {
                     ScrollViewReader { scroll in
@@ -53,27 +52,18 @@ struct TrackView: View {
                                     }
                                     .onDisappear { mountedRows.remove(row.id) }
                             }
-                            TableColumn("Total time") { row in
+                            TableColumn("Time") { row in
                                 switch totals {
                                 case .success(let values):
-                                    Text(ReportFormatting.totalTime(seconds: values[row.id, default: 0]))
-                                        .monospacedDigit()
-                                        .fontWeight(row.id == activeTaskID.map(TrackRowID.task) ? .semibold : nil)
+                                    TrackTimeCell(
+                                        seconds: values[row.id, default: 0],
+                                        budgetMinutes: budgetMinutes(row.id),
+                                        isActive: row.id == activeTaskID.map(TrackRowID.task))
                                 case .failure:
                                     Text("Unavailable").foregroundStyle(.secondary)
                                 }
                             }
-                            TableColumn("Budget") { row in
-                                if case .task(let id) = row.id,
-                                    let limit = model.snapshot?.tasks.first(where: { $0.id == id })?.budgetMinutes {
-                                    switch budgetUsage {
-                                    case .success(let usage):
-                                        TrackBudgetCell(used: usage[id] ?? 0, limitMinutes: limit)
-                                    case .failure:
-                                        Text("Unavailable").foregroundStyle(.secondary)
-                                    }
-                                }
-                            }
+                            .width(min: 120, ideal: 160, max: 240)
                             TableColumn("Actions") { row in
                                 HStack {
                                     if case .task(let id) = row.id, row.isLeafTask {
@@ -151,6 +141,10 @@ struct TrackView: View {
     private func newTask() {
         guard canCreateTask, let projectID = presentation.selectedProjectID else { return }
         presentation.newTask(projectID: projectID, parentID: presentation.selectedTaskID)
+    }
+    private func budgetMinutes(_ id: TrackRowID) -> Int64? {
+        guard case .task(let taskID) = id else { return nil }
+        return model.snapshot?.tasks.first { $0.id == taskID }?.budgetMinutes
     }
     private func edit(_ id: TrackRowID) {
         switch id {
@@ -284,28 +278,97 @@ struct TrackControlCommands: ToolbarContent {
     }
 }
 
-private struct TrackBudgetCell: View {
-    let used: Decimal
-    let limitMinutes: Int64
+/// Total tracked time for a Track row. Rows with a budget show the total and the budget
+/// inside a meter whose fill and text colours follow the budget warning band.
+private struct TrackTimeCell: View {
+    let seconds: Int64
+    let budgetMinutes: Int64?
+    let isActive: Bool
 
     var body: some View {
-        let limitSeconds = Decimal(limitMinutes) * 60
-        let ratio = limitSeconds > 0 ? min(Decimal(1), max(.zero, used / limitSeconds)) : 1
-        let band = BudgetRules.band(used: used, budget: limitMinutes)
-        let summary =
-            "\(ReportFormatting.budgetHours(seconds: used)) / \(ReportFormatting.budgetHours(seconds: limitSeconds))"
-        let balance = ReportFormatting.budgetBalance(used: used, budget: limitMinutes)
-        VStack(alignment: .leading, spacing: 2) {
-            Text(summary)
+        let total = ReportFormatting.totalTime(seconds: seconds)
+        if let budgetMinutes, budgetMinutes > 0 {
+            meter(total: total, budgetMinutes: budgetMinutes)
+        } else {
+            Text(total)
                 .monospacedDigit()
-                .foregroundStyle(band == .hundred ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
-            ProgressView(value: NSDecimalNumber(decimal: ratio).doubleValue)
-                .progressViewStyle(.linear)
-                .tint(band == .hundred ? .red : band == .eighty ? .orange : .accentColor)
+                .fontWeight(isActive ? .semibold : nil)
+                .padding(.leading, TrackTimeCell.textInset)
+        }
+    }
+
+    static let textInset: CGFloat = 8
+
+    private func meter(total: String, budgetMinutes: Int64) -> some View {
+        let used = Decimal(seconds)
+        let limitSeconds = budgetMinutes * 60
+        let ratio = min(1, max(0, Double(seconds) / Double(limitSeconds)))
+        let colors = MeterColors(band: BudgetRules.band(used: used, budget: budgetMinutes))
+        let budget = ReportFormatting.totalTime(seconds: limitSeconds)
+        let balance = ReportFormatting.budgetBalance(used: used, budget: budgetMinutes)
+        return HStack {
+            Text(total)
+                .fontWeight(isActive ? .semibold : .medium)
+                .foregroundStyle(colors.total)
+            Spacer(minLength: 4)
+            Text(budget)
+                .foregroundStyle(colors.budget)
+        }
+        .monospacedDigit()
+        .lineLimit(1)
+        .padding(.horizontal, TrackTimeCell.textInset)
+        .frame(height: 20)
+        .background {
+            GeometryReader { geometry in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(.quaternary)
+                    Rectangle()
+                        .fill(colors.fill)
+                        .frame(width: geometry.size.width * ratio)
+                }
+                .clipShape(Capsule())
+            }
         }
         .help(balance)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Budget")
-        .accessibilityValue("\(summary) used, \(balance)")
+        .accessibilityLabel("Time")
+        .accessibilityValue("\(total) of \(budget) budget, \(balance)")
+    }
+}
+
+/// Meter colours per budget band. Text uses the darkest (light mode) or lightest (dark mode)
+/// shade of the fill's hue so it stays readable on top of the fill.
+private struct MeterColors {
+    let fill: Color
+    let total: Color
+    let budget: Color
+
+    init(band: WarningThreshold) {
+        switch band {
+        case .none:
+            fill = Self.color(light: 0xB5D4F4, dark: 0x0C447C)
+            total = Self.color(light: 0x042C53, dark: 0xE6F1FB)
+            budget = .secondary
+        case .eighty:
+            fill = Self.color(light: 0xFAC775, dark: 0x633806)
+            total = Self.color(light: 0x412402, dark: 0xFAEEDA)
+            budget = Self.color(light: 0x633806, dark: 0xFAC775)
+        case .hundred:
+            fill = Self.color(light: 0xF7C1C1, dark: 0x791F1F)
+            total = Self.color(light: 0x501313, dark: 0xFCEBEB)
+            budget = total
+        }
+    }
+
+    private static func color(light: UInt32, dark: UInt32) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            let hex = isDark ? dark : light
+            return NSColor(
+                srgbRed: CGFloat((hex >> 16) & 0xFF) / 255,
+                green: CGFloat((hex >> 8) & 0xFF) / 255,
+                blue: CGFloat(hex & 0xFF) / 255,
+                alpha: 1)
+        })
     }
 }
