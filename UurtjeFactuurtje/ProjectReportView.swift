@@ -98,14 +98,28 @@ import SwiftUI
 
             TableColumn("") { row in
                 if row.isEditable {
-                    Button("Edit…") {
-                        reports.editTimesheetRow(row)
+                    HStack(spacing: 8) {
+                        Button("Edit…") {
+                            reports.editTimesheetRow(row)
+                        }
+                        .accessibilityLabel("Edit time entry for \(row.projectName), \(row.taskName)")
+                        Button("Delete…", role: .destructive) {
+                            reports.deleteTimesheetRow(row)
+                        }
+                        .accessibilityLabel("Delete time entry for \(row.projectName), \(row.taskName)")
                     }
                     .buttonStyle(.borderless)
-                    .accessibilityLabel("Edit time entry for \(row.projectName), \(row.taskName)")
                 }
             }
-            .width(min: 52, ideal: 60, max: 72)
+            .width(min: 110, ideal: 120, max: 140)
+        }
+        .contextMenu(forSelectionType: TimesheetRow.ID.self) { selected in
+            if let id = selected.first, let row = reports.timesheetRows.first(where: { $0.id == id }) {
+                Button("Edit…") { reports.editTimesheetRow(row) }
+                    .disabled(!row.isEditable)
+                Button("Delete…", role: .destructive) { reports.deleteTimesheetRow(row) }
+                    .disabled(!row.isEditable)
+            }
         }
     }
 }

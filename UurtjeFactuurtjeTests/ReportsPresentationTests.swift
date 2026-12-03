@@ -1,5 +1,5 @@
 import Foundation
-import LibraryStore
+@testable import LibraryStore
 import Testing
 
 @testable import UurtjeFactuurtje
@@ -547,6 +547,15 @@ extension ReportsPresentationTests {
                 Issue.record("Expected correction edit sheet for timesheet row")
             }
 
+            // Delete routing from TimesheetRow
+            track.cancelSheet()
+            reports.deleteTimesheetRow(row)
+            if case .correction(let route) = track.sheet, case .delete(let entryID) = route.mode {
+                #expect(entryID == secondID)
+            } else {
+                Issue.record("Expected correction delete sheet for timesheet row")
+            }
+
             // Edit and delete routing from Summary WeekTimeBlock
             track.cancelSheet()
             let weekBlock = try #require(reports.weekDayBlocks.flatMap { $0 }.first)
@@ -614,4 +623,68 @@ extension ReportsPresentationTests {
         let durationText = ReportFormatting.duration(seconds: 5445)
         #expect(durationText == "01:30")
     }
+
+    @Test func runningTimerRefreshOnlyMutatesActiveDayAndActiveEntryProperties() async throws {
+        try await withReports { workspace, _, reports in
+            let projectID = try await addProject(workspace, "Client")
+            let closedTaskID = try await addTask(workspace, projectID: projectID, name: "Monday Closed")
+            let runningTaskID = try await addTask(workspace, projectID: projectID, name: "Tuesday Running")
+
+            // Monday 2024-01-01 10:00..11:00 UTC
+            let monStart = Int64(1_704_103_200)
+            let monEnd = Int64(1_704_106_800)
+            let preview = try CorrectionPlanner.preview(
+                .add(id: UUID(), taskID: closedTaskID, startAt: monStart, endAt: monEnd),
+                in: #require(workspace.snapshot))
+            _ = try await workspace.enqueueCorrection(.apply(preview)).value
+
+            // Start active timer on Tuesday 2024-01-02 10:00 UTC
+            let tueStart = Int64(1_704_189_600)
+            let clock = NativeClock()
+            clock.set(tueStart)
+            workspace.configureTimer(clock: { clock.read() })
+            _ = try await workspace.enqueueTimer(.start(taskID: runningTaskID)).value
+
+            var cal = calendar("UTC")
+            cal.firstWeekday = 2
+
+            clock.set(tueStart + 60)
+            reports.refresh(now: clock.read(), calendar: cal)
+
+            let flagBox = LockedBox(false)
+            withObservationTracking {
+                _ = reports.weekDayHeaders
+                _ = reports.weekPlotHourRange
+                _ = reports.weekProjectLegend
+                _ = reports.visibleProjects
+                _ = reports.blocksForDay(0)
+                _ = reports.totalForDay(0)
+            } onChange: {
+                flagBox.set(true)
+            }
+
+            let activeDayChanged = LockedBox(false)
+            withObservationTracking {
+                _ = reports.blocksForDay(1)
+            } onChange: {
+                activeDayChanged.set(true)
+            }
+
+            // Advance 14 seconds and checkpoint (simulating periodic 15s checkpoint + tick)
+            clock.set(tueStart + 74)
+            _ = try await workspace.enqueueTimer(.checkpoint).value
+            reports.refresh(now: clock.read(), calendar: cal)
+
+            #expect(!flagBox.get(), "Unchanged days, headers, legend, and Y-axis must not trigger observation")
+            #expect(activeDayChanged.get(), "Active day blocks must update when the running timer advances")
+        }
+    }
+}
+
+private final class LockedBox<Value: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Value
+    init(_ value: Value) { self.value = value }
+    func get() -> Value { lock.withLock { value } }
+    func set(_ newValue: Value) { lock.withLock { value = newValue } }
 }

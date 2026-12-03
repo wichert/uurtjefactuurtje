@@ -101,7 +101,7 @@ private struct OutlineCacheKey: Equatable {
     private let defaults: UserDefaults
     // Filter the cache using revision and filter inputs as its invalidation key.
     var destination: WorkspaceDestination = .track
-    private struct Selection { var projectID: UUID?, taskID: UUID? }
+    private struct Selection: Equatable { var projectID: UUID?, taskID: UUID? }
     private var selection: Selection { didSet { persist() } }
     var expandedProjectIDs: Set<UUID> { didSet { persist() } }
     var expandedTaskIDs: Set<UUID> { didSet { persist() } }
@@ -224,6 +224,11 @@ private struct OutlineCacheKey: Equatable {
     }
     private func finish(_ result: Task<LibrarySnapshot, Error>) {
         Task { @MainActor in do { _ = try await result.value } catch { failure = String(describing: error) } }
+    }
+    /// The task whose time entry is currently open (running or interrupted), if any.
+    var activeTaskID: UUID? {
+        guard let snapshot = workspace.snapshot, let active = snapshot.activeTimer else { return nil }
+        return snapshot.entries.first { $0.id == active.entryID }?.taskID
     }
     var ownedStop: TimerCommand? {
         switch workspace.timerStatus {
@@ -370,15 +375,19 @@ extension TrackPresentation {
         guard let snapshot = workspace.snapshot else { return }
         let projects = Set(snapshot.projects.map(\.id))
         let tasks = Dictionary(uniqueKeysWithValues: snapshot.tasks.map { ($0.id, $0) })
+        let newSelection: Selection
         if let id = selection.taskID, let task = tasks[id] {
-            selection = Selection(projectID: task.projectID, taskID: id)
+            newSelection = Selection(projectID: task.projectID, taskID: id)
         } else {
-            selection = Selection(
+            newSelection = Selection(
                 projectID: selection.projectID.flatMap { projects.contains($0) ? $0 : nil },
                 taskID: nil)
         }
-        expandedProjectIDs.formIntersection(projects)
-        expandedTaskIDs.formIntersection(Set(tasks.keys))
+        if selection != newSelection { selection = newSelection }
+        let newExpandedProjects = expandedProjectIDs.intersection(projects)
+        if expandedProjectIDs != newExpandedProjects { expandedProjectIDs = newExpandedProjects }
+        let newExpandedTasks = expandedTaskIDs.intersection(Set(tasks.keys))
+        if expandedTaskIDs != newExpandedTasks { expandedTaskIDs = newExpandedTasks }
     }
     var projects: [Project] {
         (workspace.snapshot?.projects ?? []).filter { showArchived || !$0.isArchived }.sorted {
