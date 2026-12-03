@@ -30,14 +30,24 @@ struct TaskReveal: Identifiable {
 enum TrackSheet: Identifiable {
     case project(ProjectDraft)
     case task(TaskDraft)
+    case deleteTask(TaskDeletionDraft)
     case correction(CorrectionRoute)
     var id: UUID {
         switch self {
         case .project(let draft): draft.id
         case .task(let draft): draft.id
+        case .deleteTask(let draft): draft.id
         case .correction(let route): route.id
         }
     }
+}
+struct TaskDeletionDraft: Identifiable {
+    let id = UUID()
+    let taskID: UUID
+    let projectID: UUID
+    var observedRevision: Int64
+    var targetTaskID: UUID?
+    var reviewedSnapshot: LibrarySnapshot?
 }
 struct ProjectDraft: Identifiable {
     let id: UUID

@@ -398,3 +398,73 @@ struct TaskSheet: View {
         }
     }
 }
+
+struct DeleteTaskSheet: View {
+    @Bindable var presentation: TrackPresentation
+    let token: UUID
+    @State var draft: TaskDeletionDraft
+    @State private var error: String?
+    private var model: WorkspaceModel { presentation.workspace }
+    private var targets: [TaskRow] {
+        presentation.allRows(projectID: draft.projectID).filter { $0.isLeaf && $0.id != draft.taskID }
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Delete task").font(.headline)
+            Text(
+                "\(presentation.path(draft.taskID)) has tracked time. "
+                    + "Choose which task in this project to move its time to."
+            )
+            .fixedSize(horizontal: false, vertical: true)
+            if targets.isEmpty {
+                Text("Create another leaf task in this project before deleting this task.")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Picker("Move time to", selection: $draft.targetTaskID) {
+                    Text("Select a task").tag(UUID?.none)
+                    ForEach(targets) { row in
+                        Text(row.path).tag(UUID?.some(row.id))
+                    }
+                }
+            }
+            if let error {
+                Text(error).foregroundStyle(.red).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                Button("Cancel", role: .cancel) { presentation.cancelSheet() }
+                Spacer()
+                Button("Delete", role: .destructive) { submit() }
+                    .disabled(draft.targetTaskID == nil || model.isBusy)
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding()
+        .frame(minWidth: 400, idealWidth: 460, maxWidth: 540)
+        .disabled(presentation.acceptedWork)
+    }
+    private func submit() {
+        guard let targetID = draft.targetTaskID else {
+            error = "Select a task to move tracked time to."
+            return
+        }
+        guard let latest = model.snapshot else {
+            error = "Workspace is unavailable."
+            return
+        }
+        guard presentation.begin(token) else { return }
+        let result = model.enqueueSubmit(
+            .deleteTask(id: draft.taskID, moveTimeToTaskID: targetID),
+            expectedRevision: latest.revision)
+        Task { @MainActor in
+            do {
+                _ = try await result.value
+                presentation.complete(token)
+            } catch {
+                self.error = String(describing: error)
+                presentation.complete(token, error: error)
+            }
+        }
+    }
+}

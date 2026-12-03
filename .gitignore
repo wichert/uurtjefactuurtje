@@ -1,3 +1,5 @@
 /.rpiv
 /.build
 /.pi
+/.swiftpm
+xcuserdata/

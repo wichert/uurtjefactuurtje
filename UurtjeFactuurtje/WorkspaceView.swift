@@ -20,15 +20,19 @@ struct WorkspaceView<ReportsContent: View>: View {
             .pickerStyle(.segmented)
             .fixedSize(horizontal: false, vertical: true)
             .padding()
+            .disabled(!host.acceptingMutations)
             WorkspaceFeedback(host: host)
-            if host.available, presentation.workspace.snapshot != nil {
-                switch presentation.destination {
-                case .track:
-                    TrackView(presentation: presentation) { projectID, taskID in
-                        host.openProjectReport(projectID: projectID, scopeTaskID: taskID)
+            if host.available, presentation.workspace.hasConfirmedSnapshot {
+                Group {
+                    switch presentation.destination {
+                    case .track:
+                        TrackView(presentation: presentation) { projectID, taskID in
+                            host.openProjectReport(projectID: projectID, scopeTaskID: taskID)
+                        }
+                    case .reports: reports()
                     }
-                case .reports: reports()
                 }
+                .disabled(!host.acceptingMutations)
             } else {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Workspace unavailable").font(.headline)
@@ -53,16 +57,31 @@ struct WorkspaceView<ReportsContent: View>: View {
         ) { route in
             editor(route, token: presentation.routeToken)
                 .id(presentation.routeToken)
-                .interactiveDismissDisabled(presentation.acceptedWork)
+                .disabled(!host.acceptingMutations)
+                .interactiveDismissDisabled(presentation.acceptedWork || !host.acceptingMutations)
         }
-        .onChange(of: presentation.workspace.snapshot?.revision, initial: true) { _, _ in presentation.reconcile() }
+        .background {
+            WorkspaceReconciler(presentation: presentation)
+        }
     }
     @ViewBuilder private func editor(_ route: TrackSheet, token: UUID) -> some View {
         switch route {
         case .project(let draft): ProjectSheet(presentation: presentation, token: token, draft: draft)
         case .task(let draft): TaskSheet(presentation: presentation, token: token, draft: draft)
+        case .deleteTask(let draft): DeleteTaskSheet(presentation: presentation, token: token, draft: draft)
         case .correction(let route): CorrectionSheet(presentation: presentation, route: route, token: token)
         }
+    }
+}
+
+private struct WorkspaceReconciler: View {
+    let presentation: TrackPresentation
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .onChange(of: presentation.workspace.snapshot?.revision, initial: true) { _, _ in
+                presentation.reconcile()
+            }
     }
 }
 
@@ -70,14 +89,17 @@ struct WorkspaceFeedback: View {
     let host: NativeHost
     private var presentation: TrackPresentation { host.track }
     private var model: WorkspaceModel { host.workspace }
+    private var showsProgress: Bool {
+        model.availability == .opening || presentation.acceptedWork
+    }
     private var hasFeedback: Bool {
-        model.isBusy || presentation.acceptedWork || host.hasRecoveryFeedback
+        showsProgress || host.hasRecoveryFeedback
     }
     var body: some View {
         if hasFeedback {
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
-                    if model.isBusy || presentation.acceptedWork {
+                    if showsProgress {
                         ProgressView(model.availability == .opening ? "Opening library…" : "Finishing accepted work…")
                     }
                     WorkspaceRecovery(host: host)

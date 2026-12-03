@@ -24,13 +24,27 @@ struct TrackView: View {
             }
             TimelineView(.periodic(from: .now, by: 1)) { _ in
                 let totals = Result { try presentation.projectTaskTotals() }
+                let activeTaskID = presentation.activeTaskID
                 VStack(alignment: .leading, spacing: 8) {
                     ScrollViewReader { scroll in
                         let outline = presentation.outlineRows()
                         Table(of: TrackOutlineRow.self, selection: $presentation.selectedRow) {
                             TableColumn("Title") { row in
-                                Text(row.title + (row.isArchived ? " (archived)" : ""))
-                                    .lineLimit(2).help(row.path).accessibilityLabel(row.path)
+                                let isActive = row.id == activeTaskID.map(TrackRowID.task)
+                                HStack(spacing: 4) {
+                                    if isActive {
+                                        Image(systemName: "record.circle.fill")
+                                            .foregroundStyle(.tint)
+                                            .accessibilityHidden(true)
+                                    }
+                                    Text(row.title + (row.isArchived ? " (archived)" : ""))
+                                        .lineLimit(2)
+                                        .fontWeight(isActive ? .semibold : nil)
+                                        .foregroundStyle(isActive ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+                                }
+                                    .help(row.path)
+                                    .accessibilityElement(children: .combine)
+                                    .accessibilityLabel(isActive ? "\(row.path), running" : row.path)
                                     .id(row.id)
                                     .onAppear {
                                         mountedRows.insert(row.id)
@@ -38,26 +52,47 @@ struct TrackView: View {
                                     }
                                     .onDisappear { mountedRows.remove(row.id) }
                             }
-                            TableColumn("Total time") { row in
+                            TableColumn("Time") { row in
                                 switch totals {
                                 case .success(let values):
-                                    Text(ReportFormatting.totalTime(seconds: values[row.id, default: 0]))
-                                        .monospacedDigit()
+                                    TrackTimeCell(
+                                        seconds: values[row.id, default: 0],
+                                        budgetMinutes: budgetMinutes(row.id),
+                                        isActive: row.id == activeTaskID.map(TrackRowID.task))
                                 case .failure:
                                     Text("Unavailable").foregroundStyle(.secondary)
                                 }
                             }
+                            .width(min: 120, ideal: 160, max: 240)
                             TableColumn("Actions") { row in
                                 HStack {
                                     if case .task(let id) = row.id, row.isLeafTask {
-                                        Button("Start") { presentation.timer(.start(taskID: id)) }
-                                            .disabled(row.isArchived || model.isBusy)
-                                            .accessibilityLabel("Start \(row.path)")
+                                        if id == activeTaskID {
+                                            Button("Stop") {
+                                                if let stop = presentation.ownedStop { presentation.timer(stop) }
+                                            }
+                                            .disabled(presentation.ownedStop == nil || model.isBusy)
+                                            .help(
+                                                presentation.ownedStop == nil
+                                                    ? "Interrupted time must be resolved before tracking continues."
+                                                    : ""
+                                            )
+                                            .accessibilityLabel("Stop \(row.path)")
+                                        } else {
+                                            Button("Start") { presentation.timer(.start(taskID: id)) }
+                                                .disabled(row.isArchived || model.isBusy)
+                                                .accessibilityLabel("Start \(row.path)")
+                                        }
                                     }
                                     Button("Edit") { edit(row.id) }
                                         .accessibilityLabel("Edit \(row.path)")
                                     Button("Report") { report(row) }
                                         .accessibilityLabel("Report for \(row.path)")
+                                    if case .task(let id) = row.id, row.isLeafTask {
+                                        Button("Delete") { presentation.deleteTask(id) }
+                                            .disabled(row.isArchived || model.isBusy)
+                                            .accessibilityLabel("Delete \(row.path)")
+                                    }
                                 }
                             }
                         } rows: {
@@ -69,7 +104,12 @@ struct TrackView: View {
                                 tableFocused, presentation.isVisible(.task(id)),
                                 presentation.eligible(id), !model.isBusy
                             else { return .ignored }
-                            presentation.timer(.start(taskID: id))
+                            if id == presentation.activeTaskID {
+                                guard let stop = presentation.ownedStop else { return .ignored }
+                                presentation.timer(stop)
+                            } else {
+                                presentation.timer(.start(taskID: id))
+                            }
                             return .handled
                         }
                         .contextMenu(forSelectionType: TrackRowID.self) { selected in
@@ -86,14 +126,6 @@ struct TrackView: View {
                     timerStrip
                 }
             }
-            DisclosureGroup("Budget details") {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 8) {
-                        budgets
-                    }
-                }
-                .frame(maxHeight: 180)
-            }
         }
         .padding()
         .toolbar { TrackControlCommands(presentation: presentation) }
@@ -109,6 +141,10 @@ struct TrackView: View {
     private func newTask() {
         guard canCreateTask, let projectID = presentation.selectedProjectID else { return }
         presentation.newTask(projectID: projectID, parentID: presentation.selectedTaskID)
+    }
+    private func budgetMinutes(_ id: TrackRowID) -> Int64? {
+        guard case .task(let taskID) = id else { return nil }
+        return model.snapshot?.tasks.first { $0.id == taskID }?.budgetMinutes
     }
     private func edit(_ id: TrackRowID) {
         switch id {
@@ -138,6 +174,8 @@ struct TrackView: View {
                     .disabled(!presentation.projects.contains { $0.id == task.projectID && !$0.isArchived })
                 Button("Add time") { presentation.addTime(taskID: taskID) }
                     .disabled(!presentation.eligible(taskID))
+                Button("Delete task") { presentation.deleteTask(taskID) }
+                    .disabled(!presentation.eligible(taskID) || model.isBusy)
                 Button("Reveal path") { presentation.revealTask(taskID) }
             }
         }
@@ -170,26 +208,16 @@ struct TrackView: View {
                     }
                     Button("Reveal running task") { presentation.revealTask(row.taskID) }
                 }
-                switch Result(catching: { try model.timerElapsedSeconds() }) {
-                case .success(let seconds):
-                    Text(seconds.map { "\($0) seconds — provisional / checkpoint-bounded" } ?? "No active elapsed time")
-                case .failure(let error): Text(String(describing: error)).textSelection(.enabled)
-                }
-                DisclosureGroup("Timer details") {
-                    Text(String(describing: model.timerStatus)).textSelection(.enabled)
-                    Text("Saved checkpoint: \(active.checkpointAt)").textSelection(.enabled)
+                if case .success(let seconds?) = Result(catching: { try model.timerElapsedSeconds() }) {
+                    Text("Elapsed: \(ReportFormatting.totalTime(seconds: seconds))").monospacedDigit()
                 }
             }
             .accessibilityElement(children: .contain)
         } else {
-            Text("No running timer. Pending sleep is never included in elapsed time.")
+            Text("No running timer.")
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
-    private var budgets: some View {
-        BudgetRowsView(presentation: presentation)
-    }
-
 }
 
 private struct TrackHierarchyRows: TableRowContent {
@@ -250,128 +278,97 @@ struct TrackControlCommands: ToolbarContent {
     }
 }
 
-private struct BudgetRowsView: View {
-    @Bindable var presentation: TrackPresentation
-    private var model: WorkspaceModel { presentation.workspace }
+/// Total tracked time for a Track row. Rows with a budget show the total and the budget
+/// inside a meter whose fill and text colours follow the budget warning band.
+private struct TrackTimeCell: View {
+    let seconds: Int64
+    let budgetMinutes: Int64?
+    let isActive: Bool
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { _ in
-            if let snapshot = model.snapshot {
-                switch Result(catching: {
-                    (try model.budgetUsage(), try BudgetRules.allocations(in: snapshot))
-                }) {
-                case .success(let projection):
-                    success(projection, snapshot: snapshot)
-                case .failure(let error):
-                    Text("Budget projection failed: \(String(describing: error))")
-                        .textSelection(.enabled)
-                }
-            }
+        let total = ReportFormatting.totalTime(seconds: seconds)
+        if let budgetMinutes, budgetMinutes > 0 {
+            meter(total: total, budgetMinutes: budgetMinutes)
+        } else {
+            Text(total)
+                .monospacedDigit()
+                .fontWeight(isActive ? .semibold : nil)
+                .padding(.leading, TrackTimeCell.textInset)
         }
     }
 
-    @ViewBuilder
-    private func success(
-        _ projection: ([UUID: Decimal], [BudgetAllocation]),
-        snapshot: LibrarySnapshot,
-    ) -> some View {
-        let usage = projection.0
-        let allocations = projection.1.filter { item in
-            snapshot.tasks.contains {
-                $0.id == item.taskID && $0.projectID == presentation.selectedProjectID
+    static let textInset: CGFloat = 8
+
+    private func meter(total: String, budgetMinutes: Int64) -> some View {
+        let used = Decimal(seconds)
+        let limitSeconds = budgetMinutes * 60
+        let ratio = min(1, max(0, Double(seconds) / Double(limitSeconds)))
+        let colors = MeterColors(band: BudgetRules.band(used: used, budget: budgetMinutes))
+        let budget = ReportFormatting.totalTime(seconds: limitSeconds)
+        let balance = ReportFormatting.budgetBalance(used: used, budget: budgetMinutes)
+        return HStack {
+            Text(total)
+                .fontWeight(isActive ? .semibold : .medium)
+                .foregroundStyle(colors.total)
+            Spacer(minLength: 4)
+            Text(budget)
+                .foregroundStyle(colors.budget)
+        }
+        .monospacedDigit()
+        .lineLimit(1)
+        .padding(.horizontal, TrackTimeCell.textInset)
+        .frame(height: 20)
+        .background {
+            GeometryReader { geometry in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(.quaternary)
+                    Rectangle()
+                        .fill(colors.fill)
+                        .frame(width: geometry.size.width * ratio)
+                }
+                .clipShape(Capsule())
             }
         }
-        VStack(alignment: .leading, spacing: 8) {
-            if !allocations.isEmpty {
-                Text(
-                    """
-                    Lifetime use includes descendants; open use is provisional when safe, otherwise \
-                    checkpoint-bounded. Pending sleep is excluded. Allocation reserves budgets, not time used.
-                    """
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-            ForEach(allocations, id: \.taskID) { item in
-                BudgetRowView(
-                    presentation: presentation,
-                    item: item,
-                    used: usage[item.taskID] ?? 0,
-                    hasChildren: snapshot.tasks.contains { $0.parentTaskID == item.taskID },
-                )
-            }
-        }
+        .help(balance)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Time")
+        .accessibilityValue("\(total) of \(budget) budget, \(balance)")
     }
 }
 
-private struct BudgetRowView: View {
-    @Bindable var presentation: TrackPresentation
-    let item: BudgetAllocation
-    let used: Decimal
-    let hasChildren: Bool
+/// Meter colours per budget band. Text uses the darkest (light mode) or lightest (dark mode)
+/// shade of the fill's hue so it stays readable on top of the fill.
+private struct MeterColors {
+    let fill: Color
+    let total: Color
+    let budget: Color
 
-    var body: some View {
-        let band = BudgetRules.band(used: used, budget: item.limitMinutes)
-        let limitSeconds = Decimal(item.limitMinutes) * 60
-        let ratio = min(Decimal(1), max(.zero, used / limitSeconds))
-        let difference = limitSeconds - used
-        let balance =
-            difference < 0
-            ? "\(RateInput.text(-difference)) seconds over budget"
-            : "\(RateInput.text(difference)) seconds remaining"
-        let exact = "\(RateInput.text(used)) / \(limitSeconds) seconds used; \(balance)"
-        VStack(alignment: .leading, spacing: 4) {
-            Text(presentation.path(item.taskID))
-                .font(.headline)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-            Text(summary)
-                .monospacedDigit()
-                .help(exact)
-                .accessibilityLabel("Lifetime usage")
-                .accessibilityValue(exact)
-                .fixedSize(horizontal: false, vertical: true)
-            ProgressView(value: NSDecimalNumber(decimal: ratio).doubleValue)
-                .accessibilityLabel("Lifetime budget progress")
-                .accessibilityValue(exact)
-            if band != .none {
-                Text(
-                    band == .hundred
-                        ? "100% reached — tracking may continue"
-                        : "80% reached — tracking may continue"
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            }
-            if hasChildren {
-                allocationHelp
-            }
+    init(band: WarningThreshold) {
+        switch band {
+        case .none:
+            fill = Self.color(light: 0xB5D4F4, dark: 0x0C447C)
+            total = Self.color(light: 0x042C53, dark: 0xE6F1FB)
+            budget = .secondary
+        case .eighty:
+            fill = Self.color(light: 0xFAC775, dark: 0x633806)
+            total = Self.color(light: 0x412402, dark: 0xFAEEDA)
+            budget = Self.color(light: 0x633806, dark: 0xFAC775)
+        case .hundred:
+            fill = Self.color(light: 0xF7C1C1, dark: 0x791F1F)
+            total = Self.color(light: 0x501313, dark: 0xFCEBEB)
+            budget = total
         }
     }
 
-    private var summary: String {
-        let limitSeconds = Decimal(item.limitMinutes) * 60
-        let usedHours = ReportFormatting.budgetHours(seconds: used)
-        let limitHours = ReportFormatting.budgetHours(seconds: limitSeconds)
-        let balance = ReportFormatting.budgetBalance(used: used, budget: item.limitMinutes)
-        return "\(usedHours) / \(limitHours) used — \(balance)"
-    }
-
-    private var allocationHelp: some View {
-        let allocated = ReportFormatting.budgetAllocation(
-            allocated: item.allocatedMinutes,
-            budget: item.limitMinutes,
-        )
-        let allocatedText = RateInput.text(item.allocatedMinutes)
-        let unallocated = RateInput.text(Decimal(item.limitMinutes) - item.allocatedMinutes)
-        return Text(allocated)
-            .font(.caption)
-            .fixedSize(horizontal: false, vertical: true)
-            .help("\(allocatedText) minutes of \(item.limitMinutes) minutes allocated")
-            .accessibilityLabel("Descendant frontier allocation")
-            .accessibilityValue(
-                "\(allocatedText) of \(item.limitMinutes) minutes allocated; \(unallocated) minutes unallocated"
-            )
+    private static func color(light: UInt32, dark: UInt32) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            let hex = isDark ? dark : light
+            return NSColor(
+                srgbRed: CGFloat((hex >> 16) & 0xFF) / 255,
+                green: CGFloat((hex >> 8) & 0xFF) / 255,
+                blue: CGFloat(hex & 0xFF) / 255,
+                alpha: 1)
+        })
     }
 }

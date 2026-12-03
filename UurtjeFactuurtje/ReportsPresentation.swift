@@ -169,6 +169,15 @@ struct WeekTimeBlock: Identifiable, Equatable, Sendable {
     let endMinuteOfDay: Double
     let style: BlockVisualStyle
     let isEditable: Bool
+
+    func timeRangeText(calendar: Calendar, locale: Locale) -> String {
+        let start = ReportFormatting.timeOfDay(startAt, calendar: calendar, locale: locale)
+        guard isEditable else {
+            return "\(start) - running"
+        }
+        let end = ReportFormatting.timeOfDay(endAt, calendar: calendar, locale: locale)
+        return "\(start) – \(end)"
+    }
 }
 
 struct TimesheetRow: Identifiable, Equatable, Sendable {
@@ -184,6 +193,11 @@ struct TimesheetRow: Identifiable, Equatable, Sendable {
     let isEditable: Bool
 }
 
+struct WeeklyReportDayHeader: Equatable, Sendable {
+    let date: DateComponents
+    let bounds: ReportBounds?
+}
+
 struct TaskFilterOption: Identifiable, Equatable, Sendable {
     let id: UUID
     let projectID: UUID
@@ -194,8 +208,20 @@ struct TaskFilterOption: Identifiable, Equatable, Sendable {
     let track: TrackPresentation
     var mode: ReportMode = .week
     var weekAnchor: Int64?
-    var includeArchived = true
-    var selectedProjectID: UUID?
+    var includeArchived = true {
+        didSet {
+            if includeArchived != oldValue {
+                refreshFilterCatalog()
+            }
+        }
+    }
+    var selectedProjectID: UUID? {
+        didSet {
+            if selectedProjectID != oldValue {
+                refreshFilterCatalog()
+            }
+        }
+    }
     var scopeTaskID: UUID?
     var period: ReportPeriod = .allTime
     var expandedTaskIDs: Set<UUID> = []
@@ -208,6 +234,23 @@ struct TaskFilterOption: Identifiable, Equatable, Sendable {
     private(set) var taskAmounts: [UUID: CurrencyAmount] = [:]
     private(set) var entryAmounts: [UUID: CurrencyAmount] = [:]
     private(set) var projectAmount: CurrencyAmount?
+    private(set) var visibleProjects: [Project] = []
+    private(set) var availableTaskOptions: [TaskFilterOption] = []
+    private(set) var weekDayHeaders: [WeeklyReportDayHeader] = []
+    private(set) var weekDay0Blocks: [WeekTimeBlock] = []
+    private(set) var weekDay1Blocks: [WeekTimeBlock] = []
+    private(set) var weekDay2Blocks: [WeekTimeBlock] = []
+    private(set) var weekDay3Blocks: [WeekTimeBlock] = []
+    private(set) var weekDay4Blocks: [WeekTimeBlock] = []
+    private(set) var weekDay5Blocks: [WeekTimeBlock] = []
+    private(set) var weekDay6Blocks: [WeekTimeBlock] = []
+    private(set) var weekDay0Total: Int64 = 0
+    private(set) var weekDay1Total: Int64 = 0
+    private(set) var weekDay2Total: Int64 = 0
+    private(set) var weekDay3Total: Int64 = 0
+    private(set) var weekDay4Total: Int64 = 0
+    private(set) var weekDay5Total: Int64 = 0
+    private(set) var weekDay6Total: Int64 = 0
     private(set) var weekDayBlocks: [[WeekTimeBlock]] = Array(repeating: [], count: 7)
     private(set) var weekPlotHourRange: ClosedRange<Int> = 9...17
     private(set) var weekTotalSeconds: Int64 = 0
@@ -218,10 +261,57 @@ struct TaskFilterOption: Identifiable, Equatable, Sendable {
     private(set) var error: String?
     private(set) var calendar = Calendar.current
 
-    init(track: TrackPresentation) { self.track = track }
+    init(track: TrackPresentation) {
+        self.track = track
+        refreshFilterCatalog()
+    }
 
-    var visibleProjects: [Project] {
-        guard let snapshot = track.workspace.snapshot else { return [] }
+    func blocksForDay(_ dayIndex: Int) -> [WeekTimeBlock] {
+        switch dayIndex {
+        case 0: return weekDay0Blocks
+        case 1: return weekDay1Blocks
+        case 2: return weekDay2Blocks
+        case 3: return weekDay3Blocks
+        case 4: return weekDay4Blocks
+        case 5: return weekDay5Blocks
+        case 6: return weekDay6Blocks
+        default: return []
+        }
+    }
+
+    func totalForDay(_ dayIndex: Int) -> Int64 {
+        switch dayIndex {
+        case 0: return weekDay0Total
+        case 1: return weekDay1Total
+        case 2: return weekDay2Total
+        case 3: return weekDay3Total
+        case 4: return weekDay4Total
+        case 5: return weekDay5Total
+        case 6: return weekDay6Total
+        default: return 0
+        }
+    }
+
+    private func updatePerDaySlices(blocks: [[WeekTimeBlock]], totals: [Int64]) {
+        func dayBlocks(_ idx: Int) -> [WeekTimeBlock] { blocks.indices.contains(idx) ? blocks[idx] : [] }
+        func dayTotal(_ idx: Int) -> Int64 { totals.indices.contains(idx) ? totals[idx] : 0 }
+        if weekDay0Blocks != dayBlocks(0) { weekDay0Blocks = dayBlocks(0) }
+        if weekDay1Blocks != dayBlocks(1) { weekDay1Blocks = dayBlocks(1) }
+        if weekDay2Blocks != dayBlocks(2) { weekDay2Blocks = dayBlocks(2) }
+        if weekDay3Blocks != dayBlocks(3) { weekDay3Blocks = dayBlocks(3) }
+        if weekDay4Blocks != dayBlocks(4) { weekDay4Blocks = dayBlocks(4) }
+        if weekDay5Blocks != dayBlocks(5) { weekDay5Blocks = dayBlocks(5) }
+        if weekDay6Blocks != dayBlocks(6) { weekDay6Blocks = dayBlocks(6) }
+        if weekDay0Total != dayTotal(0) { weekDay0Total = dayTotal(0) }
+        if weekDay1Total != dayTotal(1) { weekDay1Total = dayTotal(1) }
+        if weekDay2Total != dayTotal(2) { weekDay2Total = dayTotal(2) }
+        if weekDay3Total != dayTotal(3) { weekDay3Total = dayTotal(3) }
+        if weekDay4Total != dayTotal(4) { weekDay4Total = dayTotal(4) }
+        if weekDay5Total != dayTotal(5) { weekDay5Total = dayTotal(5) }
+        if weekDay6Total != dayTotal(6) { weekDay6Total = dayTotal(6) }
+    }
+
+    private func computeVisibleProjects(in snapshot: LibrarySnapshot) -> [Project] {
         let tasksByID = Dictionary(uniqueKeysWithValues: snapshot.tasks.map { ($0.id, $0) })
         var projectsWithEntries = Set<UUID>()
         for entry in snapshot.entries {
@@ -243,14 +333,16 @@ struct TaskFilterOption: Identifiable, Equatable, Sendable {
             }
     }
 
-    var availableTaskOptions: [TaskFilterOption] {
-        guard let snapshot = track.workspace.snapshot else { return [] }
+    private func computeAvailableTaskOptions(
+        in snapshot: LibrarySnapshot,
+        projectsList: [Project]
+    ) -> [TaskFilterOption] {
         let projects: [Project]
         if let selectedProjectID,
             let selected = snapshot.projects.first(where: { $0.id == selectedProjectID }) {
             projects = [selected]
         } else {
-            projects = visibleProjects
+            projects = projectsList
         }
         let showProjectPrefix = projects.count > 1
         var options: [TaskFilterOption] = []
@@ -262,6 +354,18 @@ struct TaskFilterOption: Identifiable, Equatable, Sendable {
             }
         }
         return options
+    }
+
+    private func refreshFilterCatalog() {
+        guard let snapshot = track.workspace.snapshot else {
+            if !visibleProjects.isEmpty { visibleProjects = [] }
+            if !availableTaskOptions.isEmpty { availableTaskOptions = [] }
+            return
+        }
+        let nextProjects = computeVisibleProjects(in: snapshot)
+        if visibleProjects != nextProjects { visibleProjects = nextProjects }
+        let nextOptions = computeAvailableTaskOptions(in: snapshot, projectsList: nextProjects)
+        if availableTaskOptions != nextOptions { availableTaskOptions = nextOptions }
     }
 
     func taskPathWithinProject(_ taskID: UUID, projectID: UUID? = nil) -> String {
@@ -292,6 +396,7 @@ struct TaskFilterOption: Identifiable, Equatable, Sendable {
             !snapshot.tasks.contains(where: { $0.id == scopeTaskID && $0.projectID == projectID }) {
             self.scopeTaskID = nil
         }
+        refreshFilterCatalog()
     }
 
     func selectTaskFilter(_ taskID: UUID?) {
@@ -387,42 +492,57 @@ struct TaskFilterOption: Identifiable, Equatable, Sendable {
     }
 
     private func clearResults() {
-        week = nil
-        project = nil
-        weeklyAmounts = []
-        taskAmounts = [:]
-        entryAmounts = [:]
-        projectAmount = nil
-        weekDayBlocks = Array(repeating: [], count: 7)
-        weekPlotHourRange = 9...17
-        weekTotalSeconds = 0
-        weekDayTotals = Array(repeating: 0, count: 7)
-        weekProjectLegend = []
-        timesheetRows = []
-        timesheetTotalSeconds = 0
+        refreshFilterCatalog()
+        if week != nil { week = nil }
+        if project != nil { project = nil }
+        if !weeklyAmounts.isEmpty { weeklyAmounts = [] }
+        if !taskAmounts.isEmpty { taskAmounts = [:] }
+        if !entryAmounts.isEmpty { entryAmounts = [:] }
+        if projectAmount != nil { projectAmount = nil }
+        if !weekDayHeaders.isEmpty { weekDayHeaders = [] }
+        let emptyBlocks: [[WeekTimeBlock]] = Array(repeating: [], count: 7)
+        if weekDayBlocks != emptyBlocks { weekDayBlocks = emptyBlocks }
+        if weekPlotHourRange != (9...17) { weekPlotHourRange = 9...17 }
+        if weekTotalSeconds != 0 { weekTotalSeconds = 0 }
+        let emptyTotals: [Int64] = Array(repeating: 0, count: 7)
+        if weekDayTotals != emptyTotals { weekDayTotals = emptyTotals }
+        updatePerDaySlices(blocks: emptyBlocks, totals: emptyTotals)
+        if !weekProjectLegend.isEmpty { weekProjectLegend = [] }
+        if !timesheetRows.isEmpty { timesheetRows = [] }
+        if timesheetTotalSeconds != 0 { timesheetTotalSeconds = 0 }
     }
 
     func refresh(now: Int64, calendar: Calendar) {
-        self.calendar = calendar
-        error = nil
+        var resolvedCalendar = calendar
+        if error != nil { error = nil }
         guard track.workspace.availability == .ready || track.workspace.availability == .reviewRequired,
             let snapshot = track.workspace.snapshot
         else {
+            if self.calendar != resolvedCalendar { self.calendar = resolvedCalendar }
             clearResults()
-            error = "Library unavailable. Open or recover the library to view reports."
+            let message = "Library unavailable. Open or recover the library to view reports."
+            if error != message { error = message }
             return
         }
         guard let weekday = track.workspace.firstWeekday else {
+            if self.calendar != resolvedCalendar { self.calendar = resolvedCalendar }
             clearResults()
-            error = "Week start is unavailable. Wait for settings or reopen the library."
+            let message = "Week start is unavailable. Wait for settings or reopen the library."
+            if error != message { error = message }
             return
         }
         guard (1...7).contains(weekday) else {
+            if self.calendar != resolvedCalendar { self.calendar = resolvedCalendar }
             clearResults()
-            error = "Invalid confirmed week start: \(weekday)."
+            let message = "Invalid confirmed week start: \(weekday)."
+            if error != message { error = message }
             return
         }
-        self.calendar.firstWeekday = weekday
+        resolvedCalendar.firstWeekday = weekday
+        if self.calendar != resolvedCalendar {
+            self.calendar = resolvedCalendar
+        }
+        refreshFilterCatalog()
         if let id = selectedProjectID, !visibleProjects.contains(where: { $0.id == id }) {
             selectedProjectID = nil
             scopeTaskID = nil
@@ -430,6 +550,7 @@ struct TaskFilterOption: Identifiable, Equatable, Sendable {
             selectedLeafID = nil
             selectedEntryID = nil
             period = .allTime
+            refreshFilterCatalog()
         }
         if let scopeTaskID,
             !snapshot.tasks.contains(where: {
@@ -449,7 +570,8 @@ struct TaskFilterOption: Identifiable, Equatable, Sendable {
             }
         } catch {
             clearResults()
-            self.error = "Report unavailable: \(error)"
+            let message = "Report unavailable: \(error)"
+            if self.error != message { self.error = message }
         }
     }
 
@@ -464,8 +586,10 @@ struct TaskFilterOption: Identifiable, Equatable, Sendable {
             totals: value.projectTotals,
             projects: value.projects
         )
-        week = value
-        weeklyAmounts = amounts
+        if week != value { week = value }
+        if weeklyAmounts != amounts { weeklyAmounts = amounts }
+        let headers = value.days.map { WeeklyReportDayHeader(date: $0.date, bounds: $0.bounds) }
+        if weekDayHeaders != headers { weekDayHeaders = headers }
         buildWeekTimeline(week: value, snapshot: snapshot, calendar: calendar)
     }
 
@@ -474,7 +598,16 @@ struct TaskFilterOption: Identifiable, Equatable, Sendable {
         taskID: UUID,
         orderedProjects: [Project]? = nil
     ) -> BlockVisualStyle {
-        let projects = orderedProjects ?? visibleProjects
+        let projects: [Project]
+        if let orderedProjects {
+            projects = orderedProjects
+        } else if !visibleProjects.isEmpty {
+            projects = visibleProjects
+        } else if let snapshot = track.workspace.snapshot {
+            projects = computeVisibleProjects(in: snapshot)
+        } else {
+            projects = []
+        }
         let projectIndex = projects.firstIndex(where: { $0.id == projectID }) ?? 0
         let space = ProjectColorSpace.forProjectIndex(projectIndex)
         let projectTaskRows = track.allRows(projectID: projectID)
@@ -588,10 +721,12 @@ struct TaskFilterOption: Identifiable, Equatable, Sendable {
 
         let startHour = max(0, min(9, Int(floor(earliestMinute / 60.0))))
         let endHour = min(24, max(17, Int(ceil(latestMinute / 60.0))))
-        weekDayBlocks = dayBlocks
-        weekDayTotals = dayTotals
-        weekTotalSeconds = totalSeconds
-        weekPlotHourRange = startHour...max(startHour + 1, endHour)
+        let plotRange = startHour...max(startHour + 1, endHour)
+        if weekDayBlocks != dayBlocks { weekDayBlocks = dayBlocks }
+        if weekDayTotals != dayTotals { weekDayTotals = dayTotals }
+        updatePerDaySlices(blocks: dayBlocks, totals: dayTotals)
+        if weekTotalSeconds != totalSeconds { weekTotalSeconds = totalSeconds }
+        if weekPlotHourRange != plotRange { weekPlotHourRange = plotRange }
 
         let legendProjects = orderedProjects.filter { project in
             if let selectedProjectID {
@@ -599,7 +734,7 @@ struct TaskFilterOption: Identifiable, Equatable, Sendable {
             }
             return activeProjectIDsInWeek.contains(project.id) || !project.isArchived
         }
-        weekProjectLegend = legendProjects.map { project in
+        let legend = legendProjects.map { project in
             let idx = orderedProjects.firstIndex(where: { $0.id == project.id }) ?? 0
             let space = ProjectColorSpace.forProjectIndex(idx)
             let mid = space.color(taskIndex: 0, taskCount: 1)
@@ -613,6 +748,7 @@ struct TaskFilterOption: Identifiable, Equatable, Sendable {
                 accentStyle: space.accentStyle
             )
         }
+        if weekProjectLegend != legend { weekProjectLegend = legend }
     }
 
     private func minuteOfDay(
@@ -683,8 +819,8 @@ struct TaskFilterOption: Identifiable, Equatable, Sendable {
             return $0.id.uuidString < $1.id.uuidString
         }
 
-        timesheetRows = rows
-        timesheetTotalSeconds = total
+        if timesheetRows != rows { timesheetRows = rows }
+        if timesheetTotalSeconds != total { timesheetTotalSeconds = total }
     }
 
     private func descendantTaskIDs(rootTaskID: UUID?, tasks: [TaskRecord]) -> Set<UUID>? {
@@ -726,10 +862,10 @@ struct TaskFilterOption: Identifiable, Equatable, Sendable {
     }
 
     private func clearProjectResults() {
-        project = nil
-        taskAmounts = [:]
-        entryAmounts = [:]
-        projectAmount = nil
+        if project != nil { project = nil }
+        if !taskAmounts.isEmpty { taskAmounts = [:] }
+        if !entryAmounts.isEmpty { entryAmounts = [:] }
+        if projectAmount != nil { projectAmount = nil }
     }
 
     private func applyProjectReport(_ value: ProjectReport) throws {
@@ -750,14 +886,15 @@ struct TaskFilterOption: Identifiable, Equatable, Sendable {
                 )
             }
         }
-        projectAmount = try ReportProjection.amount(
+        let amount = try ReportProjection.amount(
             seconds: value.total.totalSeconds,
             project: value.project
         )
+        if projectAmount != amount { projectAmount = amount }
         reconcileProjectSelection(in: value)
-        project = value
-        self.taskAmounts = taskAmounts
-        self.entryAmounts = entryAmounts
+        if project != value { project = value }
+        if self.taskAmounts != taskAmounts { self.taskAmounts = taskAmounts }
+        if self.entryAmounts != entryAmounts { self.entryAmounts = entryAmounts }
     }
 
     private func reconcileProjectSelection(in value: ProjectReport) {
@@ -812,5 +949,13 @@ struct TaskFilterOption: Identifiable, Equatable, Sendable {
             return "Provisional, live when authorized; otherwise checkpoint only"
         }
         return "Provisional, saved checkpoint only"
+    }
+}
+
+extension ReportsPresentation {
+    func deleteTimesheetRow(_ row: TimesheetRow) {
+        guard row.isEditable else { return }
+        selectedEntryID = row.id
+        track.deleteTime(entryID: row.id)
     }
 }

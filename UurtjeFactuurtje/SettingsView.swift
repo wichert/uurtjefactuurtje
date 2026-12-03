@@ -28,7 +28,7 @@ struct SettingsView: View {
                         }
                     }
                     .accessibilityLabel("Week starts on")
-                    .disabled(isSaving || model.isBusy || !available)
+                    .disabled(isSaving || model.isBusy || !host.acceptingMutations)
                 } else {
                     LabeledContent("Week starts on", value: "Unavailable")
                         .accessibilityLabel("Week starts on, unavailable")

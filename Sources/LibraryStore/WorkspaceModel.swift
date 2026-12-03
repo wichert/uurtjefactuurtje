@@ -50,13 +50,28 @@ struct WorkspaceOperations: Sendable {
 
 @MainActor @Observable public final class WorkspaceModel {
     public private(set) var firstWeekday: Int?
-    public private(set) var snapshot: LibrarySnapshot?
+    public private(set) var hasConfirmedSnapshot = false
+    public private(set) var snapshot: LibrarySnapshot? {
+        didSet {
+            let nextHasSnapshot = snapshot != nil
+            if hasConfirmedSnapshot != nextHasSnapshot {
+                hasConfirmedSnapshot = nextHasSnapshot
+            }
+        }
+    }
     public private(set) var availability: WorkspaceAvailability = .closed
     public private(set) var isBusy = false
     public private(set) var publicationUncertain = false
+    private var issueStorage: WorkspaceIssue?
     public private(set) var issue: WorkspaceIssue? {
-        didSet {
-            if issue == .uncertainSave { publicationUncertain = true }
+        get { issueStorage }
+        set {
+            if issueStorage != newValue {
+                issueStorage = newValue
+            }
+            if newValue == .uncertainSave, !publicationUncertain {
+                publicationUncertain = true
+            }
         }
     }
     private var confirmedMigrationUndoAvailability: MigrationUndoAvailability = .unavailable(
@@ -339,7 +354,10 @@ struct WorkspaceOperations: Sendable {
             timeReviewReceipt = nil
             sleepContinuation = nil
         }
-        availability = closing ? .closing : value
+        let nextAvailability = closing ? .closing : value
+        if availability != nextAvailability {
+            availability = nextAvailability
+        }
     }
 
     private func setConfirmed(_ value: LibrarySnapshot, publishedMutation: Bool = true) {
@@ -387,14 +405,23 @@ struct WorkspaceOperations: Sendable {
 
     private func refreshMigrationUndoAvailability() async {
         guard let library, !closing, state == .ready || state == .reviewRequired else {
-            confirmedMigrationUndoAvailability = .unavailable(reason: "Workspace is unavailable")
+            let next: MigrationUndoAvailability = .unavailable(reason: "Workspace is unavailable")
+            if confirmedMigrationUndoAvailability != next {
+                confirmedMigrationUndoAvailability = next
+            }
             return
         }
         do {
-            confirmedMigrationUndoAvailability = try await library.migrationUndoAvailability(
+            let next = try await library.migrationUndoAvailability(
                 ownedTimerEntryID: ownedTimerEntryID)
+            if confirmedMigrationUndoAvailability != next {
+                confirmedMigrationUndoAvailability = next
+            }
         } catch {
-            confirmedMigrationUndoAvailability = .unavailable(reason: "Library is unavailable")
+            let next: MigrationUndoAvailability = .unavailable(reason: "Library is unavailable")
+            if confirmedMigrationUndoAvailability != next {
+                confirmedMigrationUndoAvailability = next
+            }
             issue = issueFor(error)
             setState(.blocked)
         }

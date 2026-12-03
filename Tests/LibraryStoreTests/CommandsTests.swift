@@ -165,4 +165,52 @@ private func addEntry(_ library: Library, taskID: UUID, revision: Int64) async t
         #expect(try await library.snapshot() == before)
         await library.close()
     }
+
+    @Test func deleteTaskDeletesDirectlyOrMovesTrackedTimeWithinProject() async throws {
+        let directory = commandDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = try await Library.open(at: directory)
+        let project = UUID()
+        let otherProject = UUID()
+        let emptyTask = UUID()
+        let trackedTask = UUID()
+        let targetTask = UUID()
+        let otherTask = UUID()
+        var snapshot = try await library.perform(
+            .createProject(id: project, name: "Client", rate: 25, currency: "EUR"), expectedRevision: 0)
+        snapshot = try await library.perform(
+            .createProject(id: otherProject, name: "Other", rate: 25, currency: "EUR"),
+            expectedRevision: snapshot.revision)
+        snapshot = try await library.perform(
+            .createTask(id: emptyTask, projectID: project, parentID: nil, name: "Empty"),
+            expectedRevision: snapshot.revision)
+        snapshot = try await library.perform(
+            .createTask(id: trackedTask, projectID: project, parentID: nil, name: "Tracked"),
+            expectedRevision: snapshot.revision)
+        snapshot = try await library.perform(
+            .createTask(id: targetTask, projectID: project, parentID: nil, name: "Target"),
+            expectedRevision: snapshot.revision)
+        snapshot = try await library.perform(
+            .createTask(id: otherTask, projectID: otherProject, parentID: nil, name: "External"),
+            expectedRevision: snapshot.revision)
+        snapshot = try await library.perform(
+            .deleteTask(id: emptyTask), expectedRevision: snapshot.revision)
+        #expect(!snapshot.tasks.contains { $0.id == emptyTask })
+        snapshot = try await addEntry(library, taskID: trackedTask, revision: snapshot.revision)
+        let entryID = try #require(snapshot.entries.first?.id)
+        await #expect(throws: CommandError.migrationRequired) {
+            try await library.perform(.deleteTask(id: trackedTask), expectedRevision: snapshot.revision)
+        }
+        await #expect(throws: CommandError.missingRecord) {
+            try await library.perform(
+                .deleteTask(id: trackedTask, moveTimeToTaskID: otherTask),
+                expectedRevision: snapshot.revision)
+        }
+        snapshot = try await library.perform(
+            .deleteTask(id: trackedTask, moveTimeToTaskID: targetTask),
+            expectedRevision: snapshot.revision)
+        #expect(!snapshot.tasks.contains { $0.id == trackedTask })
+        #expect(snapshot.entries == [TimeEntry(id: entryID, taskID: targetTask, startAt: 10, endAt: 20)])
+        await library.close()
+    }
 }

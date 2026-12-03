@@ -3,9 +3,7 @@ import SwiftUI
 
 @MainActor struct WeeklyReportView: View {
     let reports: ReportsPresentation
-    let now: Int64
     let locale: Locale
-    @State private var hoveredBlock: WeekTimeBlock?
     @State private var navigationError: String?
 
     var body: some View {
@@ -14,9 +12,9 @@ import SwiftUI
             if let navigationError {
                 Text(navigationError).foregroundStyle(.red)
             }
-            if let week = reports.week {
-                weekNavigationBar(week: week)
-                weekCalendarTimeline(week: week)
+            if !reports.weekDayHeaders.isEmpty {
+                weekNavigationBar
+                weekCalendarTimeline
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -70,25 +68,26 @@ import SwiftUI
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    private func weekNavigationBar(week: WeeklyReport) -> some View {
-        HStack(spacing: 12) {
+    private var weekNavigationBar: some View {
+        let headers = reports.weekDayHeaders
+        return HStack(spacing: 12) {
             Button("Previous") { move(-1) }
             Button("This Week") { reports.showThisWeek() }
             Button("Next") { move(1) }
             Spacer()
-            if let first = week.days.first?.date, let last = week.days.last?.date {
+            if let first = headers.first?.date, let last = headers.last?.date {
                 let startLabel = ReportFormatting.day(first, calendar: reports.calendar, locale: locale)
                 let endLabel = ReportFormatting.day(last, calendar: reports.calendar, locale: locale)
                 Text("\(startLabel) – \(endLabel)")
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(.secondary)
             }
-            Text("Total: \(ReportFormatting.totalTime(seconds: reports.weekTotalSeconds))")
-                .font(.headline.monospacedDigit())
+            WeekTotalLabel(reports: reports)
         }
     }
 
-    private func weekCalendarTimeline(week: WeeklyReport) -> some View {
+    private var weekCalendarTimeline: some View {
+        let headers = reports.weekDayHeaders
         let hourRange = reports.weekPlotHourRange
         let startHour = hourRange.lowerBound
         let endHour = hourRange.upperBound
@@ -100,9 +99,14 @@ import SwiftUI
             HStack(spacing: 0) {
                 Color.clear
                     .frame(width: axisWidth, height: headerHeight)
-                ForEach(Array(week.days.enumerated()), id: \.offset) { dayIndex, day in
-                    dayColumnHeader(day: day, dayIndex: dayIndex)
-                        .frame(maxWidth: .infinity, minHeight: headerHeight)
+                ForEach(Array(headers.enumerated()), id: \.offset) { dayIndex, header in
+                    DayColumnHeaderView(
+                        reports: reports,
+                        header: header,
+                        dayIndex: dayIndex,
+                        locale: locale
+                    )
+                    .frame(maxWidth: .infinity, minHeight: headerHeight)
                 }
             }
             .background(Color(nsColor: .controlBackgroundColor))
@@ -125,12 +129,14 @@ import SwiftUI
                     HStack(spacing: 0) {
                         Color.clear
                             .frame(width: axisWidth, height: plotHeight)
-                        ForEach(0..<week.days.count, id: \.self) { dayIndex in
-                            dayTimelineColumn(
+                        ForEach(0..<headers.count, id: \.self) { dayIndex in
+                            DayTimelineColumnView(
+                                reports: reports,
                                 dayIndex: dayIndex,
                                 startHour: startHour,
                                 totalMinutes: totalMinutes,
-                                plotHeight: plotHeight
+                                plotHeight: plotHeight,
+                                locale: locale
                             )
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
@@ -149,25 +155,6 @@ import SwiftUI
             RoundedRectangle(cornerRadius: 8)
                 .strokeBorder(Color.secondary.opacity(0.25), lineWidth: 1)
         )
-    }
-
-    private func dayColumnHeader(day: WeeklyReportDay, dayIndex: Int) -> some View {
-        let daySeconds = reports.weekDayTotals.indices.contains(dayIndex)
-            ? reports.weekDayTotals[dayIndex]
-            : 0
-        return VStack(spacing: 2) {
-            Text(ReportFormatting.weekdayHeader(day.date, calendar: reports.calendar, locale: locale))
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(1)
-            Text(ReportFormatting.totalTime(seconds: daySeconds))
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(daySeconds > 0 ? .primary : .secondary)
-        }
-        .padding(.vertical, 6)
-        .frame(maxWidth: .infinity)
-        .overlay(alignment: .leading) {
-            Divider()
-        }
     }
 
     private func hourGridLines(
@@ -196,18 +183,63 @@ import SwiftUI
         }
     }
 
-    private func dayTimelineColumn(
-        dayIndex: Int,
-        startHour: Int,
-        totalMinutes: Double,
-        plotHeight: CGFloat
-    ) -> some View {
-        let blocks = reports.weekDayBlocks.indices.contains(dayIndex)
-            ? reports.weekDayBlocks[dayIndex]
-            : []
+    private func move(_ offset: Int) {
+        let now = Int64(Date().timeIntervalSince1970.rounded(.down))
+        do {
+            try reports.moveWeek(offset, now: now, calendar: reports.calendar)
+            navigationError = nil
+        } catch {
+            navigationError = "Cannot change week: \(error)"
+        }
+    }
+}
+
+@MainActor private struct WeekTotalLabel: View {
+    let reports: ReportsPresentation
+
+    var body: some View {
+        Text("Total: \(ReportFormatting.totalTime(seconds: reports.weekTotalSeconds))")
+            .font(.headline.monospacedDigit())
+    }
+}
+
+@MainActor private struct DayColumnHeaderView: View {
+    let reports: ReportsPresentation
+    let header: WeeklyReportDayHeader
+    let dayIndex: Int
+    let locale: Locale
+
+    var body: some View {
+        let daySeconds = reports.totalForDay(dayIndex)
+        VStack(spacing: 2) {
+            Text(ReportFormatting.weekdayHeader(header.date, calendar: reports.calendar, locale: locale))
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+            Text(ReportFormatting.totalTime(seconds: daySeconds))
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(daySeconds > 0 ? .primary : .secondary)
+        }
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity)
+        .overlay(alignment: .leading) {
+            Divider()
+        }
+    }
+}
+
+@MainActor private struct DayTimelineColumnView: View {
+    let reports: ReportsPresentation
+    let dayIndex: Int
+    let startHour: Int
+    let totalMinutes: Double
+    let plotHeight: CGFloat
+    let locale: Locale
+
+    var body: some View {
+        let blocks = reports.blocksForDay(dayIndex)
         let plotStartMinute = Double(startHour * 60)
 
-        return GeometryReader { columnGeo in
+        GeometryReader { columnGeo in
             let width = max(16, columnGeo.size.width - 6)
             ZStack(alignment: .topLeading) {
                 Rectangle()
@@ -228,39 +260,19 @@ import SwiftUI
                         calendar: reports.calendar,
                         locale: locale,
                         height: blockHeight,
-                        isHovered: hoveredBlock?.id == block.id,
-                        isBusy: reports.track.workspace.isBusy,
                         onEdit: {
-                            hoveredBlock = nil
                             reports.editWeekBlock(block)
                         },
                         onDelete: {
-                            hoveredBlock = nil
                             reports.deleteWeekBlock(block)
                         }
                     )
                     .frame(width: width, height: blockHeight, alignment: .topLeading)
                     .offset(x: 3, y: min(plotHeight - blockHeight, max(0, topY)))
-                    .onHover { hovering in
-                        if hovering {
-                            hoveredBlock = block
-                        } else if hoveredBlock?.id == block.id {
-                            hoveredBlock = nil
-                        }
-                    }
                 }
             }
         }
         .frame(height: plotHeight)
-    }
-
-    private func move(_ offset: Int) {
-        do {
-            try reports.moveWeek(offset, now: now, calendar: reports.calendar)
-            navigationError = nil
-        } catch {
-            navigationError = "Cannot change week: \(error)"
-        }
     }
 }
 
@@ -269,19 +281,16 @@ private struct WeekBlockCardView: View {
     let calendar: Calendar
     let locale: Locale
     let height: CGFloat
-    let isHovered: Bool
-    let isBusy: Bool
     let onEdit: () -> Void
     let onDelete: () -> Void
+    @State private var isHovered = false
 
     private var durationText: String {
         ReportFormatting.totalTime(seconds: block.durationSeconds)
     }
 
     private var timeRangeText: String {
-        let start = ReportFormatting.timeOfDay(block.startAt, calendar: calendar, locale: locale)
-        let end = ReportFormatting.timeOfDay(block.endAt, calendar: calendar, locale: locale)
-        return "\(start) – \(end)"
+        block.timeRangeText(calendar: calendar, locale: locale)
     }
 
     private var tooltipSummary: String {
@@ -326,14 +335,23 @@ private struct WeekBlockCardView: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: 5))
         .contentShape(RoundedRectangle(cornerRadius: 5))
+        .onHover { hovering in
+            isHovered = hovering
+        }
         .contextMenu {
-            Button("Edit…", action: onEdit)
-                .disabled(!block.isEditable || isBusy)
-            Button("Delete…", role: .destructive, action: onDelete)
-                .disabled(!block.isEditable || isBusy)
+            Button("Edit…", action: {
+                isHovered = false
+                onEdit()
+            })
+            .disabled(!block.isEditable)
+            Button("Delete…", role: .destructive, action: {
+                isHovered = false
+                onDelete()
+            })
+            .disabled(!block.isEditable)
         }
         .help(tooltipSummary)
-        .popover(isPresented: Binding(get: { isHovered }, set: { _ in }), arrowEdge: .trailing) {
+        .popover(isPresented: $isHovered, arrowEdge: .trailing) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 5) {
                     Text(block.style.markerSymbol)
@@ -384,7 +402,7 @@ private struct ProjectAccentStrip: View {
                     path.move(to: CGPoint(x: geo.size.width / 2, y: 0))
                     path.addLine(to: CGPoint(x: geo.size.width / 2, y: geo.size.height))
                 }
-                .stroke(color, style: StrokeStyle(lineWidth: geo.size.width, dash: [2, 2]))
+                .stroke(color, style: StrokeStyle(lineWidth: geo.size.width, dash: [1.5, 2]))
             }
         }
     }

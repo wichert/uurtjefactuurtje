@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>UurtjeFactuurtje menu-bar icon</title>
+  <desc>Monochrome calendar and clock, closely derived from the app icon.</desc>
+  <!-- App icon proportions, reduced to a calendar header, page, and bold clock. -->
+  <path fill-rule="evenodd" d="M208 148h116v116H208zm392 0h116v116H600zM128 236h164v84h136v-84h136v84h332a96 96 0 0 1 96 96v472a96 96 0 0 1-96 96H128a96 96 0 0 1-96-96V416a96 96 0 0 1 96-96Zm-20 180v472a20 20 0 0 0 20 20h768a20 20 0 0 0 20-20V416Z"/>
+  <path fill-rule="evenodd" d="M512 404a272 272 0 1 0 0 544 272 272 0 0 0 0-544Zm0 78a194 194 0 1 1 0 388 194 194 0 0 1 0-388Z"/>
+  <path d="M512 676V542m0 134 102 59" fill="none" stroke="black" stroke-width="58" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M483 650V542a29 29 0 0 1 58 0v108Z" fill="black" stroke="none"/>
+  <path d="m512 647 102 59a29 29 0 0 1-29 50l-102-59Z" fill="black" stroke="none"/>
+  <circle cx="512" cy="676" r="38"/>
+</svg>
