@@ -20,15 +20,19 @@ struct WorkspaceView<ReportsContent: View>: View {
             .pickerStyle(.segmented)
             .fixedSize(horizontal: false, vertical: true)
             .padding()
+            .disabled(!host.acceptingMutations)
             WorkspaceFeedback(host: host)
             if host.available, presentation.workspace.snapshot != nil {
-                switch presentation.destination {
-                case .track:
-                    TrackView(presentation: presentation) { projectID, taskID in
-                        host.openProjectReport(projectID: projectID, scopeTaskID: taskID)
+                Group {
+                    switch presentation.destination {
+                    case .track:
+                        TrackView(presentation: presentation) { projectID, taskID in
+                            host.openProjectReport(projectID: projectID, scopeTaskID: taskID)
+                        }
+                    case .reports: reports()
                     }
-                case .reports: reports()
                 }
+                .disabled(!host.acceptingMutations)
             } else {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Workspace unavailable").font(.headline)
@@ -53,7 +57,8 @@ struct WorkspaceView<ReportsContent: View>: View {
         ) { route in
             editor(route, token: presentation.routeToken)
                 .id(presentation.routeToken)
-                .interactiveDismissDisabled(presentation.acceptedWork)
+                .disabled(!host.acceptingMutations)
+                .interactiveDismissDisabled(presentation.acceptedWork || !host.acceptingMutations)
         }
         .onChange(of: presentation.workspace.snapshot?.revision, initial: true) { _, _ in presentation.reconcile() }
     }

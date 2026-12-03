@@ -179,14 +179,18 @@ private struct SleepFixture: Sendable {
         let plan = try TimeReviewMutation.plan(.include(fresh), receipt: nil, in: stopped, now: 50)
         #expect(plan.mutation.entries.after.contains(fixture.row(40, 50, id: open.id)))
         let postWake = fixture.row(40, nil)
+        let preSleep = fixture.row(10, 20)
         let safe = fixture.state(
-            [postWake], active: ActiveTimer(entryID: postWake.id, checkpointAt: 50),
+            [preSleep, postWake], active: ActiveTimer(entryID: postWake.id, checkpointAt: 50),
             pending: pending)
         let safePlan = try TimeReviewMutation.plan(
             .include(SleepPlanner.include(pending, endAt: nil, in: safe)),
             receipt: nil, in: safe, now: 50)
-        #expect(fixture.applying(safePlan.mutation, to: safe).activeTimer == safe.activeTimer)
-        #expect(!safePlan.mutation.entries.before.contains(postWake))
+        let continued = fixture.applying(safePlan.mutation, to: safe)
+        #expect(continued.activeTimer == safe.activeTimer)
+        #expect(continued.entries == [fixture.row(10, nil, id: postWake.id)])
+        let undone = try TimeReviewMutation.undo(#require(safePlan.receipt), in: continued, now: 50)
+        #expect(fixture.applying(undone, to: continued).entries == [preSleep, postWake])
     }
 
     @Test func interruptionUsesCheckpointIdentityDiscardAndActualNow() throws {

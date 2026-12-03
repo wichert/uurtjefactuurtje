@@ -52,10 +52,14 @@ public enum SleepPlanner {
     ) throws -> SleepInclusion {
         let skipped = try skip(pending, in: state)
         let end = try inclusionEnd(pending, selected: endAt)
+        let preSleep = state.entries.first {
+            $0.taskID == pending.taskID && $0.endAt == pending.sleepAt
+        }
         let correction = try CorrectionPlanner.preview(
-            .add(
-                id: UUID(), taskID: pending.taskID,
-                startAt: pending.sleepAt, endAt: end), in: state)
+            preSleep.map {
+                .edit(id: $0.id, taskID: pending.taskID, startAt: $0.startAt, endAt: end)
+            } ?? .add(id: UUID(), taskID: pending.taskID, startAt: pending.sleepAt, endAt: end),
+            in: state)
         return SleepInclusion(pending: pending, path: skipped.path, correction: correction)
     }
 
@@ -124,14 +128,46 @@ struct TimeReviewMutation: Sendable {
         let active: ActiveTimer?
         switch command {
         case .include(let shown):
-            guard let fresh = try? SleepPlanner.skip(shown.pending, in: state), fresh.path == shown.path,
-                case .add(_, let task, let start, let end) = shown.correction.draft,
-                task == shown.pending.taskID, start == shown.pending.sleepAt,
-                try SleepPlanner.inclusionEnd(
-                    shown.pending,
-                    selected: end) == end
-            else { throw SleepError.staleReview }
-            mutation = try CorrectionMutation.recheck(shown.correction, in: state, now: now)
+            guard let fresh = try? SleepPlanner.skip(shown.pending, in: state), fresh.path == shown.path else {
+                throw SleepError.staleReview
+            }
+            let end: Int64
+            switch shown.correction.draft {
+            case .add(_, let task, let start, let draftEnd):
+                guard task == shown.pending.taskID, start == shown.pending.sleepAt,
+                    !state.entries.contains(where: { $0.taskID == task && $0.endAt == shown.pending.sleepAt })
+                else { throw SleepError.staleReview }
+                end = draftEnd
+            case .edit(let id, let task, let start, let draftEnd):
+                guard task == shown.pending.taskID,
+                    shown.correction.source == TimeEntry(
+                        id: id, taskID: task, startAt: start, endAt: shown.pending.sleepAt)
+                else { throw SleepError.staleReview }
+                end = draftEnd
+            }
+            guard try SleepPlanner.inclusionEnd(shown.pending, selected: end) == end else {
+                throw SleepError.staleReview
+            }
+            let closed = try CorrectionMutation.recheck(shown.correction, in: state, now: now)
+            if let active = state.activeTimer,
+                let running = state.entries.first(where: {
+                    $0.id == active.entryID && $0.endAt == nil && $0.taskID == shown.pending.taskID
+                        && $0.startAt == end
+                }),
+                let merged = closed.after.first(where: {
+                    $0.taskID == shown.pending.taskID && $0.endAt == end
+                }) {
+                var owners = closed.originalProjectByTask
+                owners[running.taskID] = shown.path.projectID
+                let continued = TimeEntry(
+                    id: running.id, taskID: running.taskID, startAt: merged.startAt, endAt: nil)
+                mutation = CorrectionMutation(
+                    before: CorrectionPlanner.ordered(closed.before + [running]),
+                    after: CorrectionPlanner.ordered(closed.after.filter { $0.id != merged.id } + [continued]),
+                    originalProjectByTask: owners)
+            } else {
+                mutation = closed
+            }
             pending = shown.pending
             active = nil
         case .skip(let shown):
@@ -223,7 +259,9 @@ struct TimeReviewMutation: Sendable {
                         endAt: end)) != nil
                 else { throw SleepError.undoUnavailable }
             } else {
-                guard receipt.active?.entryID == row.id else { throw SleepError.undoUnavailable }
+                guard receipt.active?.entryID == row.id || state.activeTimer?.entryID == row.id else {
+                    throw SleepError.undoUnavailable
+                }
             }
         }
         let candidate = LibrarySnapshot(
@@ -247,10 +285,20 @@ struct TimeReviewMutation: Sendable {
                 "DELETE FROM active_timer WHERE id=1 AND entry_id=? AND checkpoint_at=?",
                 bindings: [key(active.entryID), .integer(active.checkpointAt)], expectedChanges: 1)
         }
+        let openAfterByID = Dictionary(
+            uniqueKeysWithValues: entries.after.filter { $0.endAt == nil }.map { ($0.id, $0) })
         for row in entries.before where row.endAt == nil {
-            try database.runCommand(
-                "DELETE FROM time_entries WHERE id=? AND task_id=? AND start_at=? AND end_at IS NULL",
-                bindings: [key(row.id), key(row.taskID), .integer(row.startAt)], expectedChanges: 1)
+            if let updated = openAfterByID[row.id] {
+                try database.runCommand(
+                    "UPDATE time_entries SET start_at=? WHERE id=? AND task_id=? AND start_at=? AND end_at IS NULL",
+                    bindings: [
+                        .integer(updated.startAt), key(row.id), key(row.taskID), .integer(row.startAt)
+                    ], expectedChanges: 1)
+            } else {
+                try database.runCommand(
+                    "DELETE FROM time_entries WHERE id=? AND task_id=? AND start_at=? AND end_at IS NULL",
+                    bindings: [key(row.id), key(row.taskID), .integer(row.startAt)], expectedChanges: 1)
+            }
         }
         let closed = CorrectionMutation(
             before: entries.before.filter { $0.endAt != nil },
@@ -272,7 +320,8 @@ struct TimeReviewMutation: Sendable {
                     pending.wakeAt.map(SQLValue.integer) ?? .null
                 ], expectedChanges: 1)
         }
-        for row in entries.after where row.endAt == nil {
+        let openBeforeIDs = Set(entries.before.filter { $0.endAt == nil }.map(\.id))
+        for row in entries.after where row.endAt == nil && !openBeforeIDs.contains(row.id) {
             try database.runCommand(
                 "INSERT INTO time_entries(id,task_id,start_at,end_at) VALUES (?,?,?,NULL)",
                 bindings: [key(row.id), key(row.taskID), .integer(row.startAt)], expectedChanges: 1)

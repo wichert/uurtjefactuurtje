@@ -95,7 +95,7 @@ import UserNotifications
             let controller = try #require(presented.first)
             await controller.submit(.include(preview))?.value
             let resolved = try #require(track.workspace.snapshot)
-            #expect(resolved.entries.contains { $0.taskID == leaf && $0.startAt == 110 && $0.endAt == 140 })
+            #expect(resolved.entries == [TimeEntry(id: active.entryID, taskID: leaf, startAt: 100, endAt: nil)])
             #expect(resolved.activeTimer == active && resolved.pendingSleepInterval == nil)
             #expect(!host.recoveryPresented && host.acceptingMutations)
         }
@@ -166,6 +166,10 @@ import UserNotifications
             let panel = try #require(host.recoveryPanel)
             try #require(panel.contentViewController).view.layoutSubtreeIfNeeded()
             #expect(panel.frame.height >= 600)
+            let scroll = try #require(panel.contentView as? NSScrollView)
+            let document = try #require(scroll.documentView)
+            #expect(document.frame.width > 100)
+            #expect(document.frame.height > 100)
             var buttons: [NSButton] = []
             func inspect(_ view: NSView) {
                 if let button = view as? NSButton, !button.isHidden { buttons.append(button) }
@@ -190,7 +194,52 @@ import UserNotifications
         }
     }
 
-    @Test func knownGapPanelShowsTimeAndChoices() async throws {
+    @Test func unclosedPendingSleepPanelShowsReviewChoices() async throws {
+        try await withTrack { track, directory in
+            let host = NativeHost(directory: directory, workspace: track.workspace)
+            defer {
+                host.recoveryPanel?.close()
+                host.invalidate()
+            }
+            let clock = NativeClock()
+            let lifecycle = Lifecycle(host: host)
+            track.workspace.configureTimer(clock: { clock.read() })
+            let projectID = try await project(track)
+            let leaf = try await task(track, project: projectID)
+            host.submitTimer(.start(taskID: leaf))
+            await host.drain()
+            host.installSceneActions(workspace: {}, settings: {})
+            clock.set(110)
+            lifecycle.willSleep()
+            await host.drain()
+            await track.workspace.close()
+            try await track.workspace.open()
+            host.sleeping = false
+            host.requestAutoReviewIfNeeded()
+            await host.drain()
+            let panel = try #require(host.recoveryPanel)
+            try #require(panel.contentViewController).view.layoutSubtreeIfNeeded()
+            let scroll = try #require(panel.contentView as? NSScrollView)
+            let document = try #require(scroll.documentView)
+            #expect(document.frame.width > 100)
+            #expect(document.frame.height > 100)
+            var buttons: [NSButton] = []
+            func inspect(_ view: NSView) {
+                if let button = view as? NSButton, !button.isHidden { buttons.append(button) }
+                view.subviews.forEach(inspect)
+            }
+            inspect(try #require(panel.contentView))
+            try #require(buttons.first { $0.title == "Review explicit discard" }).performClick(nil)
+            inspect(try #require(panel.contentView))
+            try #require(buttons.first { $0.title == "Confirm reviewed action" }).performClick(nil)
+            await host.drain()
+            #expect(host.recoveryPanel == nil)
+            #expect(track.workspace.snapshot?.pendingSleepInterval == nil)
+        }
+    }
+
+    @Test(arguments: ["Track", "Discard"])
+    func knownGapPanelShowsTimeAndChoices(action: String) async throws {
         try await withTrack { track, directory in
             let host = NativeHost(directory: directory, workspace: track.workspace)
             defer { host.invalidate() }
@@ -208,8 +257,10 @@ import UserNotifications
             lifecycle.didWake(at: Date(timeIntervalSince1970: 170))
             await host.drain()
             let panel = try #require(host.recoveryPanel)
+            #expect(panel.canBecomeKey)
+            #expect(!panel.becomesKeyOnlyIfNeeded)
             try #require(panel.contentViewController).view.layoutSubtreeIfNeeded()
-            #expect(panel.frame.height >= 300)
+            #expect(panel.frame.height >= 140)
             var labels: [NSTextField] = []
             var buttons: [NSButton] = []
             func inspect(_ view: NSView) {
@@ -218,19 +269,31 @@ import UserNotifications
                 view.subviews.forEach(inspect)
             }
             inspect(try #require(panel.contentView))
-            #expect(labels.contains { $0.stringValue.contains("Time away:") })
-            #expect(labels.contains { $0.stringValue.contains("Task:") })
-            #expect(buttons.contains { $0.title == "Track Time" })
-            #expect(buttons.contains { $0.title == "Don’t Track" })
+            #expect(labels.contains {
+                $0.stringValue.contains(
+                    "Your computer was asleep or locked for 1 minute while working on Project/Task. "
+                        + "Track this time, or discard it?"
+                )
+            })
+            #expect(buttons.contains { $0.title == "Track" })
+            #expect(buttons.contains { $0.title == "Discard" })
             clock.set(180)
-            let controller = try #require(host.recoveryController)
-            let snapshot = try #require(track.workspace.snapshot)
-            let preview = try SleepPlanner.include(snapshot.pendingSleepInterval!, endAt: nil, in: snapshot)
-            await controller.submit(.include(preview))?.value
+            try #require(buttons.first { $0.title == action }).performClick(nil)
             await host.drain()
-            #expect(controller.error == nil)
+            #expect(host.recoveryController == nil)
             #expect(track.workspace.snapshot?.pendingSleepInterval == nil)
             #expect(!host.recoveryPresented)
+            let resolved = try #require(track.workspace.snapshot)
+            let active = try #require(resolved.activeTimer)
+            if action == "Track" {
+                #expect(resolved.entries == [TimeEntry(id: active.entryID, taskID: leaf, startAt: 100, endAt: nil)])
+            } else {
+                let closed = try #require(resolved.entries.first { $0.endAt != nil })
+                #expect(resolved.entries.sorted { $0.startAt < $1.startAt } == [
+                    TimeEntry(id: closed.id, taskID: leaf, startAt: 100, endAt: 110),
+                    TimeEntry(id: active.entryID, taskID: leaf, startAt: 170, endAt: nil)
+                ])
+            }
         }
     }
 

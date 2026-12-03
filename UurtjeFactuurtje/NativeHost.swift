@@ -15,7 +15,7 @@ import SwiftUI
     private let reviewDiscard = NSButton(title: "Review explicit discard", target: nil, action: nil)
     private let back = NSButton(title: "Back", target: nil, action: nil)
     private let confirm = NSButton(title: "Confirm reviewed action", target: nil, action: nil)
-    private var end: LocalCorrectionTime
+    private var end: LocalCorrectionTime?
     private var command: TimeReviewCommand?
     private var runningConflict = false
     private var stale = false
@@ -26,46 +26,62 @@ import SwiftUI
         self.snapshot = snapshot
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .current
-        end = CorrectionForm.fields(
-            Date(timeIntervalSince1970: TimeInterval(snapshot.activeTimer!.checkpointAt)),
-            calendar: calendar, preservingPrecision: true)
+        if let checkpointAt = snapshot.activeTimer?.checkpointAt ?? snapshot.pendingSleepInterval?.sleepAt {
+            end = CorrectionForm.fields(
+                Date(timeIntervalSince1970: TimeInterval(checkpointAt)),
+                calendar: calendar, preservingPrecision: true)
+        }
         super.init(nibName: nil, bundle: nil)
     }
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
     override func loadView() {
-        let entry = snapshot.entries.first { $0.id == snapshot.activeTimer?.entryID }!
-        let active = snapshot.activeTimer!
-        let texts = [
+        var texts = [
             "Resolve interrupted time before continuing",
             "Pending time is not billed. Resolving an interruption stays stopped.",
             "Time zone captured when opened: \(TimeZone.current.identifier)",
-            "Task: \(task)",
-            "Start: \(EntryDisclosure.bound(entry.startAt, zone: .current))",
-            "Durable checkpoint: \(EntryDisclosure.bound(active.checkpointAt, zone: .current))",
-            "Checkpointed duration: \(EntryDisclosure.durationText(active.checkpointAt - entry.startAt))",
-            "Explicit discard removes this interrupted entry and all its checkpointed time; nothing is "
-                + "saved and tracking stays stopped."
+            "Task: \(task)"
         ]
+        if let active = snapshot.activeTimer,
+            let entry = snapshot.entries.first(where: { $0.id == active.entryID }) {
+            texts += [
+                "Start: \(EntryDisclosure.bound(entry.startAt, zone: .current))",
+                "Durable checkpoint: \(EntryDisclosure.bound(active.checkpointAt, zone: .current))",
+                "Checkpointed duration: \(EntryDisclosure.durationText(active.checkpointAt - entry.startAt))",
+                "Explicit discard removes this interrupted entry and all its checkpointed time; nothing is "
+                    + "saved and tracking stays stopped."
+            ]
+        } else if let pending = snapshot.pendingSleepInterval {
+            texts += [
+                "Sleep started: \(EntryDisclosure.bound(pending.sleepAt, zone: .current))",
+                "Wake time was not recorded before the app stopped.",
+                "Explicit discard removes this unclosed sleep interval; nothing is saved and tracking stays stopped."
+            ]
+        }
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 12
         for (index, text) in texts.enumerated() {
             let label = NSTextField(wrappingLabelWithString: text)
+            label.preferredMaxLayoutWidth = 580
             if index == 0 { label.font = .boldSystemFont(ofSize: NSFont.systemFontSize) }
             stack.addArrangedSubview(label)
         }
-        stack.addArrangedSubview(NSTextField(labelWithString: "Explicit end"))
-        picker.datePickerStyle = .textFieldAndStepper
-        picker.datePickerElements = [.yearMonthDay, .hourMinute]
-        picker.dateValue = CorrectionForm.pickerDate(for: end)
-        picker.calendar = CorrectionForm.pickerCalendar
-        picker.target = self
-        picker.action = #selector(changed)
-        stack.addArrangedSubview(picker)
+        if let end {
+            stack.addArrangedSubview(NSTextField(labelWithString: "Explicit end"))
+            picker.datePickerStyle = .textFieldAndStepper
+            picker.datePickerElements = [.yearMonthDay, .hourMinute]
+            picker.dateValue = CorrectionForm.pickerDate(for: end)
+            picker.calendar = CorrectionForm.pickerCalendar
+            picker.target = self
+            picker.action = #selector(changed)
+            stack.addArrangedSubview(picker)
+        }
         disclosure.maximumNumberOfLines = 0
+        disclosure.preferredMaxLayoutWidth = 580
         disclosure.isHidden = true
         error.textColor = .systemRed
+        error.preferredMaxLayoutWidth = 580
         error.isHidden = true
         stack.addArrangedSubview(disclosure)
         stack.addArrangedSubview(error)
@@ -79,14 +95,23 @@ import SwiftUI
         actions.spacing = 12
         stack.addArrangedSubview(actions)
         stack.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20)
+        stack.translatesAutoresizingMaskIntoConstraints = false
         let scroll = NSScrollView()
         scroll.documentView = stack
         scroll.hasVerticalScroller = true
+        if let clip = scroll.contentView as NSClipView? {
+            NSLayoutConstraint.activate([
+                stack.topAnchor.constraint(equalTo: clip.topAnchor),
+                stack.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
+                stack.trailingAnchor.constraint(equalTo: clip.trailingAnchor)
+            ])
+        }
         view = scroll
         update()
     }
     @objc private func changed() {
-        end = CorrectionForm.applyingPickerDate(picker.dateValue, to: end)
+        guard let current = end else { return }
+        end = CorrectionForm.applyingPickerDate(picker.dateValue, to: current)
         stale = command != nil
         update()
     }
@@ -110,12 +135,27 @@ import SwiftUI
         do {
             var calendar = Calendar(identifier: .gregorian)
             calendar.timeZone = .current
-            let preview = skip ? try SleepPlanner.interruption(endAt: nil, in: snapshot)
-                : try TimeReviewView.saveAndStop(end: end, calendar: calendar, in: snapshot)
-            command = .resolveInterruption(preview)
-            runningConflict = preview.correction?.runningConflict != nil
+            if snapshot.activeTimer != nil, let end {
+                let preview = skip ? try SleepPlanner.interruption(endAt: nil, in: snapshot)
+                    : try TimeReviewView.saveAndStop(end: end, calendar: calendar, in: snapshot)
+                command = .resolveInterruption(preview)
+                runningConflict = preview.correction?.runningConflict != nil
+                disclosure.stringValue = TimeReviewView.interruptionSummary(preview, zone: .current)
+            } else if let pending = snapshot.pendingSleepInterval, let end {
+                if skip {
+                    let preview = try SleepPlanner.skip(pending, in: snapshot)
+                    command = .skip(preview)
+                    runningConflict = false
+                    disclosure.stringValue = "Removes the unclosed sleep interval without adding a time entry."
+                } else {
+                    let resolvedEnd = try end.resolve(calendar: calendar)
+                    let preview = try SleepPlanner.include(pending, endAt: resolvedEnd, in: snapshot)
+                    command = .include(preview)
+                    runningConflict = preview.correction.runningConflict != nil
+                    disclosure.stringValue = "Include pending interval: \(preview.path.text)"
+                }
+            }
             stale = false
-            disclosure.stringValue = TimeReviewView.interruptionSummary(preview, zone: .current)
         } catch { controller.error = String(describing: error) }
         update()
     }
@@ -148,32 +188,29 @@ import SwiftUI
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
     override func loadView() {
-        let zone = TimeZone.current
-        let duration = Duration.seconds(row.wakeAt! - row.sleepAt)
-            .formatted(.units(allowed: [.days, .hours, .minutes, .seconds], width: .wide))
-        let texts = [
-            "Track the time your Mac was asleep or locked?",
-            "Task: \(task)", "Time away: \(duration)",
-            "From \(EntryDisclosure.bound(row.sleepAt, zone: zone))",
-            "To \(EntryDisclosure.bound(row.wakeAt!, zone: zone))",
-            "Don’t Track leaves this interval unbilled."
-        ]
-        let stack = NSStackView(views: texts.enumerated().map { index, text -> NSView in
-            let label = NSTextField(wrappingLabelWithString: text)
-            if index == 0 { label.font = .boldSystemFont(ofSize: NSFont.systemFontSize) }
-            return label
-        })
+        let elapsedSeconds = max(0, (row.wakeAt ?? row.sleepAt) - row.sleepAt)
+        let minutes = max(1, Int((Double(elapsedSeconds) / 60.0).rounded()))
+        let minuteWord = minutes == 1 ? "minute" : "minutes"
+        let displayPath = task.replacingOccurrences(of: " / ", with: "/")
+        let message =
+            "Your computer was asleep or locked for \(minutes) \(minuteWord) while working on "
+            + "\(displayPath). Track this time, or discard it?"
+        let label = NSTextField(wrappingLabelWithString: message)
+        label.preferredMaxLayoutWidth = 440
+        let stack = NSStackView(views: [label])
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 12
+        stack.spacing = 16
         error.textColor = .systemRed
         error.isHidden = true
+        error.preferredMaxLayoutWidth = 440
         stack.addArrangedSubview(error)
-        let skip = NSButton(title: "Don’t Track", target: self, action: #selector(skip))
-        let include = NSButton(title: "Track Time", target: self, action: #selector(include))
-        include.keyEquivalent = "\r"
-        buttons = [skip, include]
-        let actions = NSStackView(views: [NSView(), skip, include])
+        let discardButton = NSButton(title: "Discard", target: self, action: #selector(discardTime))
+        discardButton.keyEquivalent = "\u{1b}"
+        let trackButton = NSButton(title: "Track", target: self, action: #selector(trackTime))
+        trackButton.keyEquivalent = "\r"
+        buttons = [discardButton, trackButton]
+        let actions = NSStackView(views: [NSView(), discardButton, trackButton])
         actions.orientation = .horizontal
         actions.spacing = 12
         stack.addArrangedSubview(actions)
@@ -181,16 +218,21 @@ import SwiftUI
         view = stack
     }
 
-    @objc private func skip() { submit(skip: true) }
-    @objc private func include() { submit(skip: false) }
+    @objc private func discardTime() { submit(skip: true) }
+    @objc private func trackTime() { submit(skip: false) }
     private func submit(skip: Bool) {
         guard let snapshot = controller.presentation.workspace.snapshot else { return }
+        let currentRow = snapshot.pendingSleepInterval ?? row
         do {
             let command: TimeReviewCommand = skip
-                ? .skip(try SleepPlanner.skip(row, in: snapshot))
-                : .include(try SleepPlanner.include(row, endAt: nil, in: snapshot))
-            controller.submit(command)
-            Task { @MainActor in self.update() }
+                ? .skip(try SleepPlanner.skip(currentRow, in: snapshot))
+                : .include(try SleepPlanner.include(currentRow, endAt: nil, in: snapshot))
+            let task = controller.submit(command)
+            update()
+            Task { @MainActor in
+                _ = await task?.value
+                self.update()
+            }
         } catch { controller.error = String(describing: error); update() }
     }
     private func update() {
@@ -225,8 +267,6 @@ import SwiftUI
     private var observing = true
     var publication: (() -> Void)?
     @ObservationIgnored private(set) var recoveryPanel: NSPanel?
-    @ObservationIgnored private var recoverySession: NSApplication.ModalSession?
-    @ObservationIgnored private var recoveryPump: Timer?
     @ObservationIgnored private(set) var recoveryController: TimeReviewController?
     @ObservationIgnored var recoveryPresentationHandler: ((TimeReviewController) -> Void)?
     var recoveryPresented: Bool { recoveryController != nil }
@@ -316,6 +356,10 @@ import SwiftUI
         flushingRoutes = true
         defer { flushingRoutes = false }
         presentRecoveryIfNeeded(openWindow: openWindow)
+        if let panel = recoveryPanel, !panel.isKeyWindow {
+            NSApp.activate(ignoringOtherApps: true)
+            panel.makeKeyAndOrderFront(nil)
+        }
         guard !needsTimeReview, !recoveryPresented else { return }
         while let route = pending.first {
             if case .settings = route {
@@ -346,32 +390,37 @@ import SwiftUI
             return
         }
         openWindow()
-        let height: CGFloat = snapshot.pendingSleepInterval?.wakeAt != nil
-            && (snapshot.activeTimer == nil || workspace.availability == .ready) ? 340 : 680
+        let isKnownGap = snapshot.pendingSleepInterval?.wakeAt != nil
+            && (snapshot.activeTimer == nil || workspace.availability == .ready)
+        let width: CGFloat = isKnownGap ? 480 : 620
+        let height: CGFloat = isKnownGap ? 150 : 680
         let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 620, height: height),
-            styleMask: [.titled, .utilityWindow], backing: .buffered, defer: false)
+            contentRect: NSRect(x: 0, y: 0, width: width, height: height),
+            styleMask: [.titled], backing: .buffered, defer: false)
         panel.title = "Resolve interrupted time"
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
         panel.isFloatingPanel = true
+        panel.becomesKeyOnlyIfNeeded = false
         panel.level = .modalPanel
-        if let row = snapshot.pendingSleepInterval, row.wakeAt != nil,
-            snapshot.activeTimer == nil || workspace.availability == .ready {
+        if let row = snapshot.pendingSleepInterval, isKnownGap {
             panel.contentViewController = IdleTimeReviewPanel(
                 controller: controller, task: track.path(row.taskID), row: row)
         } else {
-            let taskID = snapshot.entries.first { $0.id == snapshot.activeTimer?.entryID }!.taskID
+            let taskID = snapshot.entries.first { $0.id == snapshot.activeTimer?.entryID }?.taskID
+                ?? snapshot.pendingSleepInterval?.taskID
+            let path = taskID.map { track.path($0) } ?? ""
             panel.contentViewController = InterruptedTimeReviewPanel(
-                controller: controller, task: track.path(taskID), snapshot: snapshot)
+                controller: controller, task: path, snapshot: snapshot)
         }
-        panel.setContentSize(NSSize(width: 620, height: height))
+        panel.setContentSize(NSSize(width: width, height: height))
         panel.center()
         recoveryPanel = panel
-        recoverySession = NSApp.beginModalSession(for: panel)
-        // Pump modal events without blocking async store commits on the main actor.
-        recoveryPump = Lifecycle.scheduler(every: 1.0 / 30) { [weak self] in
-            if let session = self?.recoverySession { _ = NSApp.runModalSession(session) }
+        panel.makeKeyAndOrderFront(nil)
+        DispatchQueue.main.async { [weak self, weak panel] in
+            guard let self, let panel, self.recoveryPanel === panel else { return }
+            NSApp.activate(ignoringOtherApps: true)
+            panel.makeKeyAndOrderFront(nil)
         }
     }
     private func dismissRecovery() {
@@ -381,10 +430,6 @@ import SwiftUI
         publication?()
     }
     private func endRecoverySession() {
-        recoveryPump?.invalidate()
-        recoveryPump = nil
-        if let session = recoverySession { NSApp.endModalSession(session) }
-        recoverySession = nil
         recoveryPanel?.orderOut(nil)
         recoveryPanel = nil
         recoveryController = nil
