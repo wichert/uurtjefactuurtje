@@ -277,6 +277,24 @@ extension TrackPresentation {
         else { return }
         present(.task(taskDraft(task, snapshot: snapshot)))
     }
+    func deleteTask(_ id: UUID) {
+        guard acceptingMutations(),
+            let snapshot = workspace.snapshot,
+            let task = snapshot.tasks.first(where: { $0.id == id }),
+            eligible(id)
+        else { return }
+        if snapshot.entries.contains(where: { $0.taskID == id }) {
+            let target = allRows(projectID: task.projectID).first { $0.isLeaf && $0.id != id }?.id
+            present(
+                .deleteTask(
+                    TaskDeletionDraft(
+                        taskID: id, projectID: task.projectID,
+                        observedRevision: snapshot.revision, targetTaskID: target,
+                        reviewedSnapshot: snapshot)))
+        } else {
+            finish(workspace.enqueueSubmit(.deleteTask(id: id), expectedRevision: snapshot.revision))
+        }
+    }
     private func taskDraft(_ task: TaskRecord, snapshot: LibrarySnapshot) -> TaskDraft {
         let text = task.budgetMinutes.map { BudgetInput.text($0) } ?? ""
         return TaskDraft(

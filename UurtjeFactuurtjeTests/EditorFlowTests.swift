@@ -360,4 +360,35 @@ import Testing
         #expect(source.contains("static func saveAndStop"))
         #expect(source.contains("static func interruptionSummary"))
     }
+
+    @Test func deleteTaskDeletesEmptyLeafDirectlyAndPromptsToMoveTrackedTime() async throws {
+        try await withTrack { track, _ in
+            let projectID = try await project(track)
+            let emptyLeaf = try await task(track, project: projectID, name: "Empty")
+            let trackedLeaf = try await task(track, project: projectID, name: "Tracked")
+            let targetLeaf = try await task(track, project: projectID, name: "Target")
+
+            track.deleteTask(emptyLeaf)
+            for _ in 0..<50 where track.workspace.snapshot?.tasks.contains(where: { $0.id == emptyLeaf }) == true {
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+            #expect(track.sheet == nil)
+            #expect(track.workspace.snapshot?.tasks.contains { $0.id == emptyLeaf } == false)
+
+            let snapshot = try #require(track.workspace.snapshot)
+            let correction = try CorrectionPlanner.preview(
+                .add(id: UUID(), taskID: trackedLeaf, startAt: 100, endAt: 220),
+                in: snapshot)
+            _ = try await track.workspace.enqueueCorrection(.apply(correction)).value
+
+            track.deleteTask(trackedLeaf)
+            guard case .deleteTask(let draft) = track.sheet else {
+                Issue.record("Expected deleteTask modal")
+                return
+            }
+            #expect(draft.taskID == trackedLeaf)
+            #expect(draft.projectID == projectID)
+            #expect(draft.targetTaskID == targetLeaf)
+        }
+    }
 }

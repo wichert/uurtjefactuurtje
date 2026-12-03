@@ -9,10 +9,11 @@ public enum WorkspaceCommand: Sendable {
     case createTask(id: UUID, projectID: UUID, parentID: UUID?, name: String, budgetMinutes: Int64? = nil)
     case renameTask(id: UUID, name: String)
     case editTask(id: UUID, name: String, budgetMinutes: Int64?)
+    case deleteTask(id: UUID, moveTimeToTaskID: UUID? = nil)
 
     var changesBudget: Bool {
         switch self {
-        case .createTask, .editTask: true
+        case .createTask, .editTask, .deleteTask: true
         default: false
         }
     }
@@ -73,11 +74,14 @@ extension Library {
             }
             func key(_ id: UUID) -> SQLValue { .text(id.uuidString.lowercased()) }
             func name(_ value: String) -> String { value.trimmingCharacters(in: .whitespacesAndNewlines) }
-            func validate(projects: [Project]? = nil, tasks: [TaskRecord]? = nil) throws {
+            func validate(
+                projects: [Project]? = nil, tasks: [TaskRecord]? = nil,
+                entries: [TimeEntry]? = nil
+            ) throws {
                 let candidate = LibrarySnapshot(
                     schemaVersion: before.schemaVersion, revision: before.revision,
                     projects: projects ?? before.projects, tasks: tasks ?? before.tasks,
-                    entries: before.entries, activeTimer: before.activeTimer,
+                    entries: entries ?? before.entries, activeTimer: before.activeTimer,
                     pendingSleepInterval: before.pendingSleepInterval)
                 let errors = SnapshotValidator.violations(in: candidate).filter { $0.code != .warning }
                 if errors.contains(where: { $0.code == .allocation }) {
@@ -191,6 +195,54 @@ extension Library {
                 try database.runCommand(
                     "UPDATE tasks SET name=? WHERE id=?",
                     bindings: [.text(task.name), key(id)], expectedChanges: 1)
+            case .deleteTask(let id, let targetID):
+                guard let old = before.tasks.first(where: { $0.id == id }),
+                    let project = before.projects.first(where: { $0.id == old.projectID })
+                else {
+                    throw CommandError.missingRecord
+                }
+                guard !project.isArchived else { throw CommandError.archivedProject }
+                let taskEntries = before.entries.filter { $0.taskID == id }
+                let updatedEntries: [TimeEntry]
+                if !taskEntries.isEmpty {
+                    guard let targetID else { throw CommandError.migrationRequired }
+                    guard targetID != id,
+                        let target = before.tasks.first(where: {
+                            $0.id == targetID && $0.projectID == old.projectID
+                        }),
+                        !before.tasks.contains(where: { $0.parentTaskID == target.id })
+                    else {
+                        throw CommandError.missingRecord
+                    }
+                    updatedEntries = before.entries.map {
+                        $0.taskID == id
+                            ? TimeEntry(id: $0.id, taskID: targetID, startAt: $0.startAt, endAt: $0.endAt)
+                            : $0
+                    }
+                } else {
+                    if let targetID {
+                        guard targetID != id,
+                            let target = before.tasks.first(where: {
+                                $0.id == targetID && $0.projectID == old.projectID
+                            }),
+                            !before.tasks.contains(where: { $0.parentTaskID == target.id })
+                        else {
+                            throw CommandError.missingRecord
+                        }
+                    }
+                    updatedEntries = before.entries
+                }
+                try validate(
+                    tasks: before.tasks.filter { $0.id != id },
+                    entries: updatedEntries)
+                if !taskEntries.isEmpty, let targetID {
+                    try database.runCommand(
+                        "UPDATE time_entries SET task_id=? WHERE task_id=?",
+                        bindings: [key(targetID), key(id)], expectedChanges: taskEntries.count)
+                }
+                try database.runCommand(
+                    "DELETE FROM tasks WHERE id=?",
+                    bindings: [key(id)], expectedChanges: 1)
             }
         }
         return committed.snapshot

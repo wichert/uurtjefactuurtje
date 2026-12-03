@@ -58,6 +58,11 @@ struct TrackView: View {
                                         .accessibilityLabel("Edit \(row.path)")
                                     Button("Report") { report(row) }
                                         .accessibilityLabel("Report for \(row.path)")
+                                    if case .task(let id) = row.id, row.isLeafTask {
+                                        Button("Delete") { presentation.deleteTask(id) }
+                                            .disabled(row.isArchived || model.isBusy)
+                                            .accessibilityLabel("Delete \(row.path)")
+                                    }
                                 }
                             }
                         } rows: {
@@ -138,6 +143,8 @@ struct TrackView: View {
                     .disabled(!presentation.projects.contains { $0.id == task.projectID && !$0.isArchived })
                 Button("Add time") { presentation.addTime(taskID: taskID) }
                     .disabled(!presentation.eligible(taskID))
+                Button("Delete task") { presentation.deleteTask(taskID) }
+                    .disabled(!presentation.eligible(taskID) || model.isBusy)
                 Button("Reveal path") { presentation.revealTask(taskID) }
             }
         }

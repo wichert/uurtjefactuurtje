@@ -61,6 +61,7 @@ struct WorkspaceView<ReportsContent: View>: View {
         switch route {
         case .project(let draft): ProjectSheet(presentation: presentation, token: token, draft: draft)
         case .task(let draft): TaskSheet(presentation: presentation, token: token, draft: draft)
+        case .deleteTask(let draft): DeleteTaskSheet(presentation: presentation, token: token, draft: draft)
         case .correction(let route): CorrectionSheet(presentation: presentation, route: route, token: token)
         }
     }
