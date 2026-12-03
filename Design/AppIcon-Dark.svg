@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>UurtjeFactuurtje app icon — briefcase with clock (dark)</title>
+  <desc>An orange briefcase with a light clock badge in the lower right, on a teal squircle.</desc>
+  <defs>
+    <linearGradient id="background" x1="180" y1="100" x2="850" y2="960" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#24515F"/>
+      <stop offset="1" stop-color="#12303D"/>
+    </linearGradient>
+    <filter id="shadow" x="-15%" y="-15%" width="130%" height="140%">
+      <feDropShadow dx="0" dy="14" stdDeviation="14" flood-color="#000000" flood-opacity="0.3"/>
+    </filter>
+  </defs>
+  <rect x="32" y="32" width="960" height="960" rx="224" fill="url(#background)"/>
+  <!-- Artwork is drawn on a 100-unit grid; the squircle spans 2..98. -->
+  <g transform="translate(12 12) scale(10)">
+    <g filter="url(#shadow)">
+      <!-- Briefcase: handle, body, lid seam and clasp. -->
+      <path d="M39 32v-5a5 5 0 0 1 5-5h12a5 5 0 0 1 5 5v5" fill="none" stroke="#F2E8D5" stroke-width="5.5"/>
+      <rect x="13" y="32" width="66" height="46" rx="9" fill="#E8964F"/>
+      <rect x="13" y="49" width="66" height="4" fill="#C9773A"/>
+      <rect x="41" y="45" width="10" height="12" rx="2.5" fill="#102B3C"/>
+      <!-- Clock badge: a background-coloured gap separates it from the briefcase. -->
+      <circle cx="72" cy="72" r="18" fill="#F2E8D5" stroke="#153644" stroke-width="5"/>
+      <circle cx="72" cy="72" r="13.5" fill="none" stroke="#102B3C" stroke-width="3"/>
+      <path d="M72 72V63.6M72 72l6.3 3.8" stroke="#102B3C" stroke-width="4" stroke-linecap="round"/>
+    </g>
+  </g>
+</svg>

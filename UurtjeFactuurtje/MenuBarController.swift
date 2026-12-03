@@ -106,8 +106,8 @@ struct MenuBarStatus: Equatable {
             return NSImage(systemSymbolName: status.systemImage, accessibilityDescription: nil)
         }
         guard let symbol = Bundle.main.image(forResource: status.systemImage) else { return nil }
-        // NSStatusBarButton does not draw custom NSSymbolImageRep images directly.
-        let size = NSSize(width: 22, height: 22)
+        // Redraw the vector asset at menu-bar size; the artwork includes its own padding.
+        let size = NSSize(width: 18, height: 18)
         let image = NSImage(size: size, flipped: false) { rect in
             symbol.draw(in: rect)
             return true
