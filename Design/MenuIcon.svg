@@ -1,11 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
   <title>UurtjeFactuurtje menu-bar icon</title>
-  <desc>Monochrome calendar and clock, closely derived from the app icon.</desc>
-  <!-- App icon proportions, reduced to a calendar header, page, and bold clock. -->
-  <path fill-rule="evenodd" d="M208 148h116v116H208zm392 0h116v116H600zM128 236h164v84h136v-84h136v84h332a96 96 0 0 1 96 96v472a96 96 0 0 1-96 96H128a96 96 0 0 1-96-96V416a96 96 0 0 1 96-96Zm-20 180v472a20 20 0 0 0 20 20h768a20 20 0 0 0 20-20V416Z"/>
-  <path fill-rule="evenodd" d="M512 404a272 272 0 1 0 0 544 272 272 0 0 0 0-544Zm0 78a194 194 0 1 1 0 388 194 194 0 0 1 0-388Z"/>
-  <path d="M512 676V542m0 134 102 59" fill="none" stroke="black" stroke-width="58" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M483 650V542a29 29 0 0 1 58 0v108Z" fill="black" stroke="none"/>
-  <path d="m512 647 102 59a29 29 0 0 1-29 50l-102-59Z" fill="black" stroke="none"/>
-  <circle cx="512" cy="676" r="38"/>
+  <desc>Outlined briefcase with a solid clock badge in the lower right, hands cut out. Template image.</desc>
+  <!-- The briefcase outline stops short of the clock so a gap separates the two shapes. -->
+  <g fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M9 6.5V5a1.5 1.5 0 0 1 1.5-1.5h3A1.5 1.5 0 0 1 15 5v1.5"/>
+    <path d="M11.6 20H5a2.5 2.5 0 0 1-2.5-2.5V9A2.5 2.5 0 0 1 5 6.5h14A2.5 2.5 0 0 1 21.5 9v3.65"/>
+    <path d="M2.5 11.2h19"/>
+  </g>
+  <!-- Solid clock; the hands are an even-odd hole in the disc. -->
+  <path fill="#000" fill-rule="evenodd" d="M13.2 18a4.6 4.6 0 1 0 9.2 0a4.6 4.6 0 1 0-9.2 0Z M17 15.8a0.8 0.8 0 0 1 1.6 0V17.55L19.615 18.166a0.8 0.8 0 0 1-0.83 1.368L17.385 18.684a0.8 0.8 0 0 1-0.385-0.684Z"/>
 </svg>
