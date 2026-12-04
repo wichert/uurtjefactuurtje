@@ -355,6 +355,40 @@ private struct SleepFixture: Sendable {
         await reopened.close()
     }
 
+    @Test @MainActor func briefSleepKeepsTrackingTheSameEntry() async throws {
+        let fixture = try await TimerFixture.make()
+        let model = fixture.model
+        let started = try await model.enqueueTimer(.start(taskID: fixture.first)).value
+        let entryID = try #require(started.activeTimer?.entryID)
+        fixture.clock.set(110)
+        let generation = model.timerLifecycleGate.latchSleep()
+        await model.enqueueSleepObservation(generation: generation).value
+        #expect(model.snapshot?.pendingSleepInterval?.sleepAt == 110)
+        await model.enqueueWakeObservation(generation: generation, observedAt: 110 + 59).value
+        let awake = try #require(model.snapshot)
+        #expect(awake.pendingSleepInterval == nil)
+        #expect(awake.activeTimer == ActiveTimer(entryID: entryID, checkpointAt: 169))
+        #expect(awake.entries == [TimeEntry(id: entryID, taskID: fixture.first, startAt: 100, endAt: nil)])
+        #expect(model.timerStatus == .running(entryID: entryID) && !model.timerLifecycleGate.state().sleeping)
+        // The resumed entry stays owned, so the next checkpoint and stop work normally.
+        fixture.clock.set(200)
+        _ = try await model.enqueueTimer(.checkpoint).value
+        #expect(model.snapshot?.activeTimer?.checkpointAt == 200)
+        _ = try await model.enqueueTimer(.stop(expectedEntryID: entryID)).value
+        #expect(model.snapshot?.entries.first?.endAt == 200)
+        // From a full minute on, the gap goes to review.
+        let restarted = try await model.enqueueTimer(.start(taskID: fixture.first)).value
+        let second = try #require(restarted.activeTimer?.entryID)
+        fixture.clock.set(300)
+        let longer = model.timerLifecycleGate.latchSleep()
+        await model.enqueueSleepObservation(generation: longer).value
+        await model.enqueueWakeObservation(generation: longer, observedAt: 360).value
+        let reviewed = try #require(model.snapshot)
+        #expect(reviewed.pendingSleepInterval?.wakeAt == 360)
+        #expect(reviewed.entries.first { $0.id == second }?.endAt == 300)
+        await fixture.dispose()
+    }
+
     @Test @MainActor func receiptTimeBoundaryWakeSwitchRepeatedSleepAndReopen() async throws {
         let fixture = try await TimerFixture.make()
         let model = fixture.model
@@ -366,29 +400,29 @@ private struct SleepFixture: Sendable {
         let sleeping = try #require(model.snapshot)
         let pending = try #require(sleeping.pendingSleepInterval)
         #expect(sleeping.entries.first?.endAt == 110 && sleeping.activeTimer == nil && pending.sleepAt == 110)
-        await model.enqueueWakeObservation(generation: generation, observedAt: 120).value
+        await model.enqueueWakeObservation(generation: generation, observedAt: 200).value
         let awake = try #require(model.snapshot)
         let activeID = try #require(awake.activeTimer?.entryID)
-        #expect(awake.entries.first { $0.id == activeID }?.startAt == 120)
-        #expect(awake.pendingSleepInterval?.wakeAt == 120)
-        await model.enqueueWakeObservation(generation: generation, observedAt: 125).value
+        #expect(awake.entries.first { $0.id == activeID }?.startAt == 200)
+        #expect(awake.pendingSleepInterval?.wakeAt == 200)
+        await model.enqueueWakeObservation(generation: generation, observedAt: 205).value
         #expect(model.snapshot == awake)
-        fixture.clock.set(130)
+        fixture.clock.set(210)
         _ = try await model.enqueueTimer(.checkpoint).value
         _ = try await model.enqueueTimer(.start(taskID: fixture.second)).value
-        fixture.clock.set(140)
+        fixture.clock.set(220)
         let second = model.timerLifecycleGate.latchSleep()
         await model.enqueueSleepObservation(generation: second).value
-        await model.enqueueWakeObservation(generation: generation, observedAt: 150).value
+        await model.enqueueWakeObservation(generation: generation, observedAt: 300).value
         #expect(model.timerLifecycleGate.state().sleeping)
-        await model.enqueueWakeObservation(generation: second, observedAt: 150).value
+        await model.enqueueWakeObservation(generation: second, observedAt: 300).value
         // An unresolved pending interval keeps the app blocked: the later sleep is not recorded.
         let again = try #require(model.snapshot)
         #expect(again.pendingSleepInterval?.id == pending.id)
         #expect(again.pendingSleepInterval?.taskID == fixture.first)
         await model.close()
         try await model.open()
-        await model.enqueueWakeObservation(generation: second, observedAt: 160).value
+        await model.enqueueWakeObservation(generation: second, observedAt: 310).value
         #expect(model.snapshot == again && model.timerStatus == .reviewRequired)
         #expect(!model.canUndoTimeReview)
         await fixture.dispose()

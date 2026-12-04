@@ -1042,7 +1042,8 @@ extension WorkspaceModel {
                 let result = try await self.sleepObservationWrite(
                     library,
                     .wake(pending: pending, observedAt: observedAt, entryID: id), before.revision)
-                self.ownedTimerEntryID = id
+                // A brief sleep resumes the entry it stopped instead of starting the new one.
+                self.ownedTimerEntryID = result.activeTimer?.entryID ?? id
                 self.timerPaused = false
                 _ = self.timerLifecycleGate.reset(generation: generation)
                 self.setConfirmed(result)

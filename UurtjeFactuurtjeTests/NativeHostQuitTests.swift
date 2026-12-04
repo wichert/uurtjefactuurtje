@@ -245,20 +245,20 @@ extension NativeHostTests {
                 #expect(!track.workspace.isBusy && track.workspace.snapshot == before)
                 clock.set(110)
                 lifecycle.willSleep()
-                lifecycle.didWake(at: Date(timeIntervalSince1970: 120))
+                lifecycle.didWake(at: Date(timeIntervalSince1970: 200))
                 await confirmation.release()
             }
         }
         #expect(closes == 0 && !host.acceptingMutations)
         let resumed = try #require(track.workspace.snapshot?.activeTimer)
-        #expect(resumed.entryID != before?.activeTimer?.entryID && resumed.checkpointAt == 120)
+        #expect(resumed.entryID != before?.activeTimer?.entryID && resumed.checkpointAt == 200)
         #expect(
             track.workspace.snapshot?.entries.first(where: { $0.id == resumed.entryID })?.taskID == id)
         #expect(
             track.workspace.snapshot?.entries.first(where: { $0.id == before?.activeTimer?.entryID })?
                 .endAt == 110)
         #expect(track.workspace.snapshot?.pendingSleepInterval?.sleepAt == 110)
-        #expect(track.workspace.snapshot?.pendingSleepInterval?.wakeAt == 120)
+        #expect(track.workspace.snapshot?.pendingSleepInterval?.wakeAt == 200)
         #expect(host.recoveryPresented)
         #expect(host.track.sheet?.id == projectID && !host.track.acceptedWork)
         #expect(!host.track.begin(token))

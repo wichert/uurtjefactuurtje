@@ -133,7 +133,7 @@ final class NativeQuitWriteProbe: @unchecked Sendable {
             clock.set(110)
             lifecycle.willSleep()
             await host.drain()
-            lifecycle.didWake(at: Date(timeIntervalSince1970: 120))
+            lifecycle.didWake(at: Date(timeIntervalSince1970: 200))
             await host.drain()
             let before = try #require(track.workspace.snapshot)
             #expect(before.pendingSleepInterval != nil && host.recoveryPresented)

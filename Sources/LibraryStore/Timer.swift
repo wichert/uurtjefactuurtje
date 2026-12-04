@@ -233,6 +233,43 @@ enum SleepObservationCommand: Sendable {
     case wake(pending: PendingSleepInterval, observedAt: Int64, entryID: UUID)
 }
 
+extension SleepPlanner {
+    /// A sleep or screen lock shorter than this keeps tracking as if it never happened.
+    public static let briefSleepThreshold: Int64 = 60
+}
+
+/// Reopens the entry stopped at sleep, so a brief absence needs no review. Returns false when the gap is
+/// too long or other time now follows the sleep boundary; the caller then records an ordinary wake.
+private func resumeAfterBriefSleep(
+    _ pending: PendingSleepInterval, observedAt: Int64, entryID: UUID, before: LibrarySnapshot,
+    _ database: isolated Storage
+) throws -> Bool {
+    func key(_ id: UUID) -> SQLValue { .text(id.uuidString.lowercased()) }
+    guard observedAt - pending.sleepAt < SleepPlanner.briefSleepThreshold,
+        !before.entries.contains(where: { ($0.endAt ?? .max) > pending.sleepAt })
+    else { return false }
+    try database.runCommand(
+        "DELETE FROM pending_sleep_intervals WHERE id=? AND wake_at IS NULL",
+        bindings: [key(pending.id)], expectedChanges: 1)
+    let resumedID: UUID
+    if let stopped = before.entries.first(where: { $0.taskID == pending.taskID && $0.endAt == pending.sleepAt }) {
+        resumedID = stopped.id
+        try database.runCommand(
+            "UPDATE time_entries SET end_at=NULL WHERE id=? AND end_at=?",
+            bindings: [key(stopped.id), .integer(pending.sleepAt)], expectedChanges: 1)
+    } else {
+        // The timer started at the sleep boundary, so stopping it left no row to reopen.
+        resumedID = entryID
+        try database.runCommand(
+            "INSERT INTO time_entries(id,task_id,start_at,end_at) VALUES (?,?,?,NULL)",
+            bindings: [key(entryID), key(pending.taskID), .integer(pending.sleepAt)], expectedChanges: 1)
+    }
+    try database.runCommand(
+        "INSERT INTO active_timer(id,entry_id,checkpoint_at) VALUES (1,?,?)",
+        bindings: [key(resumedID), .integer(observedAt)], expectedChanges: 1)
+    return true
+}
+
 extension Library {
     func performSleepObservation(
         _ command: SleepObservationCommand,
@@ -267,6 +304,10 @@ extension Library {
                     })
                 else {
                     throw TimerError.reviewRequired
+                }
+                if try resumeAfterBriefSleep(
+                    pending, observedAt: observedAt, entryID: entryID, before: before, database) {
+                    return
                 }
                 if observedAt == pending.sleepAt {
                     try database.runCommand(
