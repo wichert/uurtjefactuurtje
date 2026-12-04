@@ -28,7 +28,7 @@ extension NSBitmapImageRep {
     @Test func customMenuIconRendersInStatusButton() throws {
         let status = MenuBarStatus(title: "", systemImage: "MenuIcon", accessibilityLabel: "Tracking stopped")
         let image = try #require(MenuBarController.image(for: status))
-        #expect(image.size == NSSize(width: 22, height: 22))
+        #expect(image.size == NSSize(width: 18, height: 18))
         #expect(image.isTemplate)
         let bitmap = try #require(
             NSBitmapImageRep(
