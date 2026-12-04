@@ -1095,11 +1095,11 @@ extension WorkspaceModelTests {
         fixture.clock.set(120)
         let generation = model.timerLifecycleGate.latchSleep()
         await model.enqueueSleepObservation(generation: generation).value
-        fixture.clock.set(150)
-        await model.enqueueWakeObservation(generation: generation, observedAt: 150).value
+        fixture.clock.set(200)
+        await model.enqueueWakeObservation(generation: generation, observedAt: 200).value
         let saved = try #require(model.snapshot)
-        #expect(saved.pendingSleepInterval?.wakeAt == 150)
-        fixture.clock.set(160)
+        #expect(saved.pendingSleepInterval?.wakeAt == 200)
+        fixture.clock.set(210)
         let reads = fixture.clock.reads
         let report = try model.projectReport(fixture.project, period: .allTime, calendar: calendar)
         #expect(fixture.clock.reads == reads + 1)
