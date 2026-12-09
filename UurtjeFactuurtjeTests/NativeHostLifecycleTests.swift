@@ -132,12 +132,15 @@ import UserNotifications
 
             let resolved = try SleepPlanner.interruption(endAt: nil, in: saved)
             await controller.submit(.resolveInterruption(resolved))?.value
+            // The next review opens once the workspace queue is idle, after the submit task returns.
+            await host.drain()
             let pending = try #require(track.workspace.snapshot?.pendingSleepInterval)
             #expect(pending == saved.pendingSleepInterval && track.workspace.snapshot?.activeTimer == nil)
             let nextController = try #require(host.recoveryController)
             #expect(nextController !== controller)
             let skipped = try SleepPlanner.skip(pending, in: try #require(track.workspace.snapshot))
             await nextController.submit(.skip(skipped))?.value
+            await host.drain()
             #expect(!host.recoveryPresented && host.acceptingMutations)
         }
     }
