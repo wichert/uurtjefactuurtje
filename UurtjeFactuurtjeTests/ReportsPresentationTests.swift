@@ -1,5 +1,7 @@
+import AppKit
 import Foundation
 @testable import LibraryStore
+import SwiftUI
 import Testing
 
 @testable import UurtjeFactuurtje
@@ -679,6 +681,176 @@ extension ReportsPresentationTests {
             #expect(activeDayChanged.get(), "Active day blocks must update when the running timer advances")
         }
     }
+
+    @Test func timelineDragSnapsAndKeepsToTheFreeTimeItStartedIn() {
+        func drag(_ anchor: Double, _ current: Double, busy: [Range<Int>] = []) -> Range<Int>? {
+            TimelineDrag.range(from: anchor, to: current, within: 540...1020, busy: busy)
+        }
+        #expect(drag(603, 694) == 600..<690)
+        #expect(drag(694, 603) == 600..<690)
+        // A short drag still selects one step, in the direction of the drag.
+        #expect(drag(601, 604) == 600..<615)
+        #expect(drag(604, 601) == 585..<600)
+        #expect(drag(1000, 2000) == 1005..<1020)
+        #expect(drag(560, -50) == 540..<555)
+        // Stops at neighbouring entries, in either direction, and never jumps over one.
+        let busy = [720..<780, 607..<660]
+        #expect(drag(665, 900, busy: busy) == 660..<720)
+        #expect(drag(715, 550, busy: busy) == 660..<720)
+        #expect(drag(790, 900, busy: busy) == 795..<900)
+        #expect(drag(604, 700, busy: busy) == 600..<607)
+        // Starting on taken time uses the nearest free time that was dragged over.
+        #expect(drag(730, 900, busy: busy) == 780..<900)
+        #expect(drag(725, 770, busy: busy) == nil)
+    }
+
+    @Test func draggingInTheSummaryOpensThePrefilledAddSheet() async throws {
+        try await withReports { workspace, track, reports in
+            let monday = Int64(1_704_067_200)  // 2024-01-01 00:00 UTC
+            let now = monday + 2 * 86_400 + 12 * 3600 + 20 * 60 + 5  // Wednesday 12:20:05
+            let cal = calendar("UTC")
+            reports.weekAnchor = monday
+            reports.refresh(now: now, calendar: cal)
+            let first = reports.weekDayHeaders.firstIndex { $0.bounds?.start == monday }
+            let mon = try #require(first)
+            #expect(reports.draggedTime(dayIndex: mon, from: 600, to: 660, now: now) == nil)
+
+            let alpha = try await addProject(workspace, "Alpha")
+            let beta = try await addProject(workspace, "Beta")
+            let task = try await addTask(workspace, projectID: alpha, name: "Design")
+            // Monday 10:00:20 to 11:00:20
+            let preview = try CorrectionPlanner.preview(
+                .add(id: UUID(), taskID: task, startAt: monday + 36_020, endAt: monday + 39_620),
+                in: #require(workspace.snapshot))
+            _ = try await workspace.enqueueCorrection(.apply(preview)).value
+            // Entries of a filtered-out project still take up their time.
+            reports.selectProjectFilter(beta)
+            reports.refresh(now: now, calendar: cal)
+            #expect(reports.blocksForDay(mon).isEmpty)
+            #expect(reports.draggedTime(dayIndex: mon, from: 545, to: 650, now: now) == 540..<600)
+            #expect(reports.draggedTime(dayIndex: mon, from: 670, to: 600, now: now) == 661..<675)
+
+            // Nothing in the future can be selected.
+            #expect(reports.draggedTime(dayIndex: mon + 2, from: 600, to: 900, now: now) == 600..<740)
+            #expect(reports.draggedTime(dayIndex: mon + 2, from: 800, to: 900, now: now) == nil)
+            #expect(reports.draggedTime(dayIndex: mon + 3, from: 600, to: 900, now: now) == nil)
+
+            reports.addTime(dayIndex: mon + 1, minutes: 615..<690)
+            guard case .correction(let route) = track.sheet, case .add(let preselected) = route.mode else {
+                Issue.record("Expected the add sheet")
+                return
+            }
+            #expect(preselected == nil)
+            let form = try CorrectionForm(
+                route: route, snapshot: #require(workspace.snapshot),
+                now: Date(timeIntervalSince1970: TimeInterval(now)), timeZone: cal.timeZone)
+            #expect(try form.start.resolve(calendar: form.calendar) == monday + 86_400 + 615 * 60)
+            #expect(try form.end.resolve(calendar: form.calendar) == monday + 86_400 + 690 * 60)
+            form.taskID = task
+            try form.review(in: #require(workspace.snapshot))
+            _ = try await workspace.enqueueCorrection(.apply(#require(form.preview))).value
+            let saved = try #require(workspace.snapshot?.entries.first { $0.id == form.entryID })
+            #expect(saved.endAt.map { $0 - saved.startAt } == 75 * 60)
+        }
+    }
+
+    @Test func dragsUntilMidnightEndOnTheNextDate() async throws {
+        try await withReports { workspace, track, reports in
+            let project = try await addProject(workspace, "Alpha")
+            _ = try await addTask(workspace, projectID: project, name: "Design")
+            let zone = calendar("Europe/Amsterdam")
+            // Sunday 31 March 2024, when the clock jumps from 02:00 to 03:00.
+            let sunday = try #require(zone.date(from: DateComponents(year: 2024, month: 3, day: 31)))
+            let start = Int64(sunday.timeIntervalSince1970)
+            reports.weekAnchor = start
+            reports.refresh(now: start, calendar: zone)
+            let index = try #require(reports.weekDayHeaders.firstIndex { $0.bounds?.start == start })
+            reports.addTime(dayIndex: index, minutes: 23 * 60..<24 * 60)
+            guard case .correction(let route) = track.sheet, let times = route.times else {
+                Issue.record("Expected the add sheet")
+                return
+            }
+            let first = times.start.components
+            let last = times.end.components
+            #expect([first.month, first.day, first.hour, first.minute] == [3, 31, 23, 0])
+            #expect([last.month, last.day, last.hour, last.minute] == [4, 1, 0, 0])
+            let seconds = try times.end.resolve(calendar: zone) - times.start.resolve(calendar: zone)
+            #expect(seconds == 3600)
+        }
+    }
+
+    @Test func mouseDragInTheSummaryAddsTimeButAClickDoesNot() async throws {
+        try await withReports { workspace, track, reports in
+            let project = try await addProject(workspace, "Alpha")
+            let task = try await addTask(workspace, projectID: project, name: "Design")
+            let cal = calendar("UTC")
+            // Wednesday 2024-01-03, 10:00 to 12:00
+            let preview = try CorrectionPlanner.preview(
+                .add(id: UUID(), taskID: task, startAt: 1_704_276_000, endAt: 1_704_283_200),
+                in: #require(workspace.snapshot))
+            _ = try await workspace.enqueueCorrection(.apply(preview)).value
+            reports.weekAnchor = 1_704_067_200
+            reports.refresh(now: 1_704_067_200, calendar: cal)
+
+            let size = NSSize(width: 900, height: 600)
+            let window = NSWindow(
+                contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled],
+                backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            let view = FirstMouseHostingView(
+                rootView: WeeklyReportView(reports: reports, locale: Locale(identifier: "nl")))
+            view.sizingOptions = []
+            window.contentView = view
+            window.setContentSize(size)
+            window.orderFront(nil)
+            defer { window.close() }
+            view.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(300))
+
+            let number = window.windowNumber
+            @MainActor func send(_ type: NSEvent.EventType, _ point: NSPoint) async throws {
+                let event = NSEvent.mouseEvent(
+                    with: type, location: point, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: number, context: nil,
+                    eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)
+                NSApp.sendEvent(try #require(event))
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            // The third day: an hour axis of 56 points and then seven equal columns.
+            let column = 56 + (size.width - 56) / 7 * 2.5
+            try await send(.leftMouseDown, NSPoint(x: column, y: 200))
+            try await send(.leftMouseUp, NSPoint(x: column, y: 200))
+            #expect(track.sheet == nil)
+
+            // A drag that starts on an entry leaves it alone.
+            try await send(.leftMouseDown, NSPoint(x: column, y: 350))
+            try await send(.leftMouseDragged, NSPoint(x: column, y: 200))
+            try await send(.leftMouseUp, NSPoint(x: column, y: 200))
+            #expect(track.sheet == nil)
+
+            try await send(.leftMouseDown, NSPoint(x: column, y: 250))
+            for height in stride(from: 240.0, through: 100, by: -10) {
+                try await send(.leftMouseDragged, NSPoint(x: column, y: height))
+            }
+            #expect(track.sheet == nil)
+            try await send(.leftMouseUp, NSPoint(x: column, y: 100))
+
+            guard case .correction(let route) = track.sheet, let times = route.times else {
+                Issue.record("Expected the add sheet")
+                return
+            }
+            let third = try #require(reports.weekDayHeaders[2].bounds)
+            let start = try times.start.resolve(calendar: cal)
+            let end = try times.end.resolve(calendar: cal)
+            #expect(start > third.start && end < third.start + 17 * 3600)
+            #expect(end - start >= 3600 && (end - start) % 900 == 0)
+        }
+    }
+}
+
+/// Takes mouse events although the test window is not active.
+private final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 private final class LockedBox<Value: Sendable>: @unchecked Sendable {

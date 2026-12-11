@@ -138,7 +138,7 @@ import SwiftUI
                                 plotHeight: plotHeight,
                                 locale: locale
                             )
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                         }
                     }
                     .padding(.top, topInset)
@@ -246,6 +246,17 @@ import SwiftUI
                     .fill(Color.secondary.opacity(0.15))
                     .frame(width: 1, height: plotHeight)
 
+                // Below the blocks, so a drag can only start on free time.
+                NewEntryDragArea(
+                    reports: reports,
+                    dayIndex: dayIndex,
+                    startMinute: plotStartMinute,
+                    totalMinutes: totalMinutes,
+                    blockWidth: width,
+                    locale: locale
+                )
+                .frame(width: columnGeo.size.width, height: plotHeight)
+
                 ForEach(blocks) { block in
                     let clampedStart = max(plotStartMinute, block.startMinuteOfDay)
                     let clampedEnd = min(plotStartMinute + totalMinutes, max(clampedStart, block.endMinuteOfDay))
@@ -273,6 +284,67 @@ import SwiftUI
             }
         }
         .frame(height: plotHeight)
+    }
+}
+
+/// Drag over free time in a day to add an entry there.
+@MainActor private struct NewEntryDragArea: View {
+    let reports: ReportsPresentation
+    let dayIndex: Int
+    let startMinute: Double
+    let totalMinutes: Double
+    let blockWidth: CGFloat
+    let locale: Locale
+    @GestureState private var selection: Range<Int>?
+
+    var body: some View {
+        GeometryReader { geometry in
+            let height = geometry.size.height
+            ZStack(alignment: .topLeading) {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 4)
+                            .updating($selection) { value, selection, _ in
+                                selection = minutes(value, height: height)
+                            }
+                            .onEnded { value in
+                                if let minutes = minutes(value, height: height) {
+                                    reports.addTime(dayIndex: dayIndex, minutes: minutes)
+                                }
+                            }
+                    )
+                if let selection {
+                    let top = CGFloat((Double(selection.lowerBound) - startMinute) / totalMinutes) * height
+                    let selectedHeight = CGFloat(Double(selection.count) / totalMinutes) * height
+                    RoundedRectangle(cornerRadius: 5)
+                        .fill(Color.accentColor.opacity(0.25))
+                        .strokeBorder(Color.accentColor, lineWidth: 1)
+                        .overlay(alignment: .topLeading) {
+                            Text("\(mark(selection.lowerBound)) – \(mark(selection.upperBound))")
+                                .font(.caption2.weight(.semibold).monospacedDigit())
+                                .fixedSize()
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 2)
+                        }
+                        .frame(width: blockWidth, height: selectedHeight)
+                        .offset(x: 3, y: top)
+                        .allowsHitTesting(false)
+                }
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func minutes(_ value: DragGesture.Value, height: CGFloat) -> Range<Int>? {
+        func minute(_ position: CGFloat) -> Double { startMinute + Double(position / height) * totalMinutes }
+        return reports.draggedTime(
+            dayIndex: dayIndex, from: minute(value.startLocation.y), to: minute(value.location.y),
+            now: Int64(Date().timeIntervalSince1970.rounded(.down)))
+    }
+
+    private func mark(_ minute: Int) -> String {
+        ReportFormatting.hourMark(minute, calendar: reports.calendar, locale: locale)
     }
 }
 

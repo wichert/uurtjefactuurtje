@@ -968,3 +968,84 @@ extension ReportsPresentation {
         track.deleteTime(entryID: row.id)
     }
 }
+
+/// Turns a drag over a day in the week timeline into a time range, in minutes since midnight.
+enum TimelineDrag {
+    static let step = 15
+
+    /// The free part of the dragged time closest to where the drag began, or nil if none of it is free.
+    static func range(
+        from anchor: Double, to current: Double, within bounds: ClosedRange<Int>, busy: [Range<Int>]
+    ) -> Range<Int>? {
+        func snapped(_ minute: Double) -> Int { Int((minute / Double(step)).rounded()) * step }
+        var low = snapped(min(anchor, current))
+        var high = snapped(max(anchor, current))
+        if low == high {
+            if current < anchor { low -= step } else { high += step }
+        }
+        low = max(low, bounds.lowerBound)
+        high = min(high, bounds.upperBound)
+        guard low < high else { return nil }
+
+        var free: [Range<Int>] = []
+        var cursor = low
+        for taken in busy.sorted(by: { $0.lowerBound < $1.lowerBound }) where cursor < high {
+            if cursor < min(taken.lowerBound, high) { free.append(cursor..<min(taken.lowerBound, high)) }
+            cursor = max(cursor, taken.upperBound)
+        }
+        if cursor < high { free.append(cursor..<high) }
+
+        func distance(_ range: Range<Int>) -> Double {
+            max(0, Double(range.lowerBound) - anchor, anchor - Double(range.upperBound))
+        }
+        return free.min { distance($0) < distance($1) }
+    }
+}
+
+extension ReportsPresentation {
+    /// The time a drag over a day selects. Time that is already tracked, even for a project that is
+    /// filtered out, and time in the future cannot be selected: saving would trim or refuse it.
+    func draggedTime(dayIndex: Int, from anchor: Double, to current: Double, now: Int64) -> Range<Int>? {
+        guard canAddTimesheetEntry, let snapshot = track.workspace.snapshot,
+            weekDayHeaders.indices.contains(dayIndex), let day = weekDayHeaders[dayIndex].bounds,
+            day.start < now
+        else { return nil }
+        let liveEnd = try? track.workspace.trackLiveEnd()
+        var busy: [Range<Int>] = []
+        for entry in snapshot.entries {
+            guard let entryEnd = resolvedEnd(for: entry, snapshot: snapshot, liveEnd: liveEnd) else { continue }
+            let start = max(entry.startAt, day.start)
+            let end = min(entryEnd, day.end)
+            guard start < end else { continue }
+            // Whole minutes around the entry, because the editor does not show seconds.
+            let low = Int(minuteOfDay(timestamp: start, dayBounds: day, isEnd: false, calendar: calendar))
+            let high = minuteOfDay(timestamp: end, dayBounds: day, isEnd: true, calendar: calendar)
+            busy.append(low..<max(low, Int(high.rounded(.up))))
+        }
+        if now < day.end {
+            let current = minuteOfDay(timestamp: now, dayBounds: day, isEnd: false, calendar: calendar)
+            busy.append(Int(current)..<24 * 60)
+        }
+        let plot = weekPlotHourRange.lowerBound * 60...weekPlotHourRange.upperBound * 60
+        return TimelineDrag.range(from: anchor, to: current, within: plot, busy: busy)
+    }
+
+    /// Opens the add sheet for a time range on a day of the shown week.
+    func addTime(dayIndex: Int, minutes: Range<Int>) {
+        guard weekDayHeaders.indices.contains(dayIndex), let day = weekDayHeaders[dayIndex].bounds else { return }
+        var local = Calendar(identifier: .gregorian)
+        local.timeZone = calendar.timeZone
+        let date = local.dateComponents(
+            [.year, .month, .day], from: Date(timeIntervalSince1970: TimeInterval(day.start)))
+        // Wall-clock times: the picker's calendar has no DST, and the editor checks them when saving.
+        let picker = CorrectionForm.pickerCalendar
+        guard let midnight = picker.date(from: date) else { return }
+        func time(_ minute: Int) -> LocalCorrectionTime {
+            LocalCorrectionTime(
+                components: picker.dateComponents(
+                    [.year, .month, .day, .hour, .minute, .second],
+                    from: midnight.addingTimeInterval(TimeInterval(minute * 60))))
+        }
+        track.addTime(times: ProposedTimes(start: time(minutes.lowerBound), end: time(minutes.upperBound)))
+    }
+}

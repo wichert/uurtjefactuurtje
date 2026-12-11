@@ -309,8 +309,8 @@ extension TrackPresentation {
             budgetHours: text, originalBudgetMinutes: task.budgetMinutes, originalBudgetText: text,
             reviewedSnapshot: snapshot)
     }
-    func addTime(taskID: UUID? = nil) {
-        present(.correction(CorrectionRoute(id: UUID(), mode: .add(taskID: taskID))))
+    func addTime(taskID: UUID? = nil, times: ProposedTimes? = nil) {
+        present(.correction(CorrectionRoute(id: UUID(), mode: .add(taskID: taskID), times: times)))
     }
     func editTime(entryID: UUID) {
         guard let row = workspace.snapshot?.entries.first(where: { $0.id == entryID }) else {

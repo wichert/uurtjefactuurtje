@@ -30,8 +30,8 @@ import Observation
             entryID = UUID()
             source = nil
             taskID = task
-            start = Self.fields(now.addingTimeInterval(-3600), calendar: calendar)
-            end = Self.fields(now, calendar: calendar)
+            start = route.times?.start ?? Self.fields(now.addingTimeInterval(-3600), calendar: calendar)
+            end = route.times?.end ?? Self.fields(now, calendar: calendar)
         case .edit(let id), .delete(let id):
             guard let entry = snapshot.entries.first(where: { $0.id == id }),
                 let stop = entry.endAt
