@@ -39,20 +39,32 @@ public enum BudgetInput {
     }
 }
 
+/// A record that can carry a budget.
+public enum BudgetOwner: Hashable, Sendable {
+    case project(UUID)
+    case task(UUID)
+
+    var id: UUID {
+        switch self {
+        case .project(let id), .task(let id): id
+        }
+    }
+}
+
 public struct BudgetAllocation: Equatable, Sendable {
-    public let taskID: UUID
+    public let owner: BudgetOwner
     public let limitMinutes: Int64
     public let allocatedMinutes: Decimal
 }
 
 public struct BudgetAllowance: Equatable, Sendable {
-    public let limitingAncestorID: UUID?
+    public let limitingOwner: BudgetOwner?
     public let maximumMinutes: Decimal?
     public let minimumMinutes: Decimal
 }
 
 public struct BudgetWarning: Equatable, Sendable {
-    public let taskID: UUID
+    public let owner: BudgetOwner
     public let threshold: WarningThreshold
 }
 
@@ -66,6 +78,7 @@ public enum BudgetRules {
         let tasks: [UUID: TaskRecord]
         let bottomUp: [UUID]
         let frontier: [UUID: Decimal]
+        let projectFrontier: [UUID: Decimal]
 
         init(_ snapshot: LibrarySnapshot) throws {
             let errors = SnapshotValidator.violations(in: snapshot, now: nil, includingBudgets: false)
@@ -78,31 +91,44 @@ public enum BudgetRules {
             var remaining = children.mapValues(\.count)
             var order = snapshot.tasks.filter { children[$0.id] == nil }.map(\.id)
             var sums: [UUID: Decimal] = [:]
+            var projectSums: [UUID: Decimal] = [:]
             var index = 0
             while index < order.count {
                 let id = order[index]
                 index += 1
                 let task = tasks[id]!
+                let contribution = task.budgetMinutes.map { Decimal($0) } ?? sums[id, default: 0]
                 if let parent = task.parentTaskID {
-                    sums[parent, default: 0] += task.budgetMinutes.map { Decimal($0) } ?? sums[id, default: 0]
+                    sums[parent, default: 0] += contribution
                     remaining[parent, default: 0] -= 1
                     if remaining[parent] == 0 { order.append(parent) }
+                } else {
+                    projectSums[task.projectID, default: 0] += contribution
                 }
             }
             bottomUp = order
             frontier = sums
+            projectFrontier = projectSums
         }
     }
 
     public static func allocations(in snapshot: LibrarySnapshot) throws -> [BudgetAllocation] {
         let tree = try Tree(snapshot)
-        return snapshot.tasks.sorted { $0.id.uuidString < $1.id.uuidString }.compactMap { task in
+        let tasks = snapshot.tasks.sorted { $0.id.uuidString < $1.id.uuidString }.compactMap { task in
             task.budgetMinutes.map {
                 BudgetAllocation(
-                    taskID: task.id, limitMinutes: $0,
+                    owner: .task(task.id), limitMinutes: $0,
                     allocatedMinutes: tree.frontier[task.id, default: 0])
             }
         }
+        let projects = snapshot.projects.sorted { $0.id.uuidString < $1.id.uuidString }.compactMap { project in
+            project.budgetMinutes.map {
+                BudgetAllocation(
+                    owner: .project(project.id), limitMinutes: $0,
+                    allocatedMinutes: tree.projectFrontier[project.id, default: 0])
+            }
+        }
+        return tasks + projects
     }
 
     public static func allowance(
@@ -110,7 +136,7 @@ public enum BudgetRules {
         parentTaskID: UUID?, editingTaskID: UUID?
     ) throws -> BudgetAllowance {
         let tree = try Tree(snapshot)
-        guard snapshot.projects.contains(where: { $0.id == projectID }),
+        guard let project = snapshot.projects.first(where: { $0.id == projectID }),
             parentTaskID == nil || tree.tasks[parentTaskID!]?.projectID == projectID
         else {
             throw LibraryError.invalid([Violation(.hierarchy, editingTaskID)])
@@ -127,13 +153,27 @@ public enum BudgetRules {
         while let id = cursor, let ancestor = tree.tasks[id] {
             if let limit = ancestor.budgetMinutes {
                 return BudgetAllowance(
-                    limitingAncestorID: id,
+                    limitingOwner: .task(id),
                     maximumMinutes: Decimal(limit) - tree.frontier[id, default: 0] + oldContribution,
                     minimumMinutes: minimum)
             }
             cursor = ancestor.parentTaskID
         }
-        return BudgetAllowance(limitingAncestorID: nil, maximumMinutes: nil, minimumMinutes: minimum)
+        if let limit = project.budgetMinutes {
+            return BudgetAllowance(
+                limitingOwner: .project(projectID),
+                maximumMinutes: Decimal(limit) - tree.projectFrontier[projectID, default: 0] + oldContribution,
+                minimumMinutes: minimum)
+        }
+        return BudgetAllowance(limitingOwner: nil, maximumMinutes: nil, minimumMinutes: minimum)
+    }
+
+    /// The range for a project's own budget, which nothing limits from above.
+    public static func allowance(in snapshot: LibrarySnapshot, projectID: UUID) throws -> BudgetAllowance {
+        let tree = try Tree(snapshot)
+        return BudgetAllowance(
+            limitingOwner: nil, maximumMinutes: nil,
+            minimumMinutes: tree.projectFrontier[projectID, default: 0])
     }
 
     public static func usage(in snapshot: LibrarySnapshot, liveEnd: Int64? = nil) throws -> [UUID: Decimal] {
@@ -164,6 +204,16 @@ public enum BudgetRules {
             }
         }
         return totals
+    }
+
+    /// Adds up the usage of each project's top-level tasks, which already includes their subtasks.
+    public static func projectUsage(
+        in snapshot: LibrarySnapshot, taskUsage: [UUID: Decimal]
+    ) -> [UUID: Decimal] {
+        snapshot.tasks.reduce(into: [:]) { totals, task in
+            guard task.parentTaskID == nil else { return }
+            totals[task.projectID, default: 0] += taskUsage[task.id, default: 0]
+        }
     }
 
     public static func band(used: Decimal, budget: Int64?) -> WarningThreshold {

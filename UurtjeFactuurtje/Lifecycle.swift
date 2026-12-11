@@ -119,8 +119,13 @@ import LibraryStore
     func applicationDidFinishLaunching(_ notification: Notification) {
         menu = MenuBarController(host: host)
         notifications = BudgetNotifications(
-            path: { [weak host] id in host?.track.path(id) ?? id.uuidString },
-            reveal: { [weak host] id in host?.revealNotificationTask(id) },
+            path: { [weak host] owner in host?.track.path(owner) ?? "" },
+            reveal: { [weak host] owner in
+                switch owner {
+                case .project(let id): host?.revealNotificationProject(id)
+                case .task(let id): host?.revealNotificationTask(id)
+                }
+            },
         )
         host.information = { [weak self] id, message in
             self?.notifications?.notify(id: id, title: "UurtjeFactuurtje", body: message)
@@ -199,13 +204,17 @@ import LibraryStore
             let snapshot = host.workspace.snapshot
         else { return }
         // A crossing must be committed before it can become a notification.
-        if snapshot.tasks.contains(where: { task in
-            guard let limit = task.budgetMinutes,
-                let seconds = usage[task.id]
-            else { return false }
-            let band = BudgetRules.band(used: seconds, budget: limit)
-            return band.rawValue > task.lastWarnedThreshold.rawValue
-        }) {
+        func crossed(_ budget: Int64?, used: Decimal?, warned: WarningThreshold) -> Bool {
+            guard let budget, let used else { return false }
+            return BudgetRules.band(used: used, budget: budget).rawValue > warned.rawValue
+        }
+        let projectUsage = BudgetRules.projectUsage(in: snapshot, taskUsage: usage)
+        if snapshot.tasks.contains(where: {
+            crossed($0.budgetMinutes, used: usage[$0.id], warned: $0.lastWarnedThreshold)
+        })
+            || snapshot.projects.contains(where: {
+                crossed($0.budgetMinutes, used: projectUsage[$0.id], warned: $0.lastWarnedThreshold)
+            }) {
             host.submitTimer(.checkpoint)
         }
     }

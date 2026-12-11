@@ -40,7 +40,7 @@ extension NativeHostTests {
             }
             draft.name = "Unsent child"
             host.track.updateTaskDraft(draft)
-            host.track.editConstrainingBudget(taskID: root)
+            host.track.editConstrainingBudget(.task(root))
             let token = host.track.routeToken
             let sheet = host.track.sheet?.id
             let before = track.workspace.snapshot

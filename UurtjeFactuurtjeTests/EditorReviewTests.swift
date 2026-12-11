@@ -11,7 +11,7 @@ extension EditorFlowTests {
         let entry = TimeEntry(id: UUID(), taskID: task.id, startAt: 120, endAt: nil)
         let active = ActiveTimer(entryID: entry.id, checkpointAt: 137)
         let snapshot = LibrarySnapshot(
-            schemaVersion: 3, revision: 0, projects: [project], tasks: [task],
+            schemaVersion: 4, revision: 0, projects: [project], tasks: [task],
             entries: [entry], activeTimer: active, pendingSleepInterval: nil)
         let review = try SleepPlanner.interruption(endAt: nil, in: snapshot)
         let zone = try #require(TimeZone(secondsFromGMT: 0))

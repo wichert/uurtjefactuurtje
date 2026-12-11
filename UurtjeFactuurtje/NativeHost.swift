@@ -257,7 +257,7 @@ import SwiftUI
         case track, reports
         case projectReport(UUID, UUID?)
         case settings
-        case task(UUID)
+        case task(UUID), budgetedProject(UUID)
         case newTask, project, time
     }
     private var pending: [Route] = []
@@ -347,6 +347,7 @@ import SwiftUI
     }
     func openSettings() { route(.settings) }
     func revealNotificationTask(_ id: UUID) { route(.task(id)) }
+    func revealNotificationProject(_ id: UUID) { route(.budgetedProject(id)) }
     func newTask() { if acceptingMutations { route(.newTask) } }
     func newProject() { if acceptingMutations { route(.project) } }
     func addTime() { if acceptingMutations { route(.time) } }
@@ -513,6 +514,7 @@ import SwiftUI
             reports.openProject(projectID, scopeTaskID: scopeTaskID)
             track.destination = .reports
         case .task(let id): track.revealTask(id)
+        case .budgetedProject(let id): track.revealProject(id)
         case .newTask: track.destination = .track; performNewTask()
         case .project: track.destination = .track; track.editProject()
         case .time: track.destination = .track; track.addTime(taskID: track.selectedTaskID)

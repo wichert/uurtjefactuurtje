@@ -31,7 +31,7 @@ private func addProject(_ library: Library, revision: Int64) async throws -> Com
     let id = UUID()
     return try await library.transact(expectedRevision: revision) { storage, _ in
         try storage.runCommand(
-            "INSERT INTO projects VALUES (?,?,?,?,?)",
+            "INSERT INTO projects VALUES (?,?,?,?,?,NULL,0)",
             bindings: [
                 .text(id.uuidString.lowercased()), .text("Client"), .text("12"), .text("EUR"), .integer(0)
             ], expectedChanges: 1)
@@ -62,7 +62,7 @@ final class RecoveryCrashProbe: XCTestCase {
             for index in 0..<3000 {
                 let identifier = UUID().uuidString.lowercased()
                 let longName = String(repeating: "X", count: 250) + "\(index)"
-                let command = "INSERT INTO projects VALUES ('\(identifier)','\(longName)','12','EUR',0)"
+                let command = "INSERT INTO projects VALUES ('\(identifier)','\(longName)','12','EUR',0,NULL,0)"
                 guard sqlite3_exec(database, command, nil, nil, nil) == SQLITE_OK else { Darwin._exit(95) }
             }
             Darwin._exit(85)
@@ -587,7 +587,7 @@ extension RecoveryTests {
                     ? try Data(contentsOf: candidate) : nil
                 let recovered = try await Library.open(at: root)
                 let state = try await recovered.snapshot()
-                #expect(state.schemaVersion == 3 && state.revision == 7)
+                #expect(state.schemaVersion == 4 && state.revision == 7)
                 #expect(state.projects.map(\.id) == [project])
                 #expect(state.tasks.first?.id == task && state.tasks.first?.budgetMinutes == 1)
                 #expect(state.tasks.first?.lastWarnedThreshold == WarningThreshold.none)

@@ -257,15 +257,18 @@ extension TrackPresentation {
             failure = "Project no longer exists."
             return
         }
-        present(
-            .project(
-                ProjectDraft(
-                    id: project?.id ?? UUID(), isNew: project == nil,
-                    observedRevision: snapshot.revision,
-                    name: project?.name ?? "", rateText: project.map { RateInput.text($0.hourlyRate) } ?? "0",
-                    currencyCode: project?.currencyCode ?? "EUR", confirmedPreviousCurrency: nil,
-                    archiveConfirmed: false,
-                    reviewedSnapshot: snapshot)))
+        present(.project(projectDraft(project, snapshot: snapshot)))
+    }
+    private func projectDraft(_ project: Project?, snapshot: LibrarySnapshot) -> ProjectDraft {
+        let text = project?.budgetMinutes.map { BudgetInput.text($0) } ?? ""
+        return ProjectDraft(
+            id: project?.id ?? UUID(), isNew: project == nil,
+            observedRevision: snapshot.revision,
+            name: project?.name ?? "", rateText: project.map { RateInput.text($0.hourlyRate) } ?? "0",
+            currencyCode: project?.currencyCode ?? "EUR", confirmedPreviousCurrency: nil,
+            archiveConfirmed: false, reviewedSnapshot: snapshot,
+            budgetEnabled: project?.budgetMinutes != nil,
+            budgetHours: text, originalBudgetMinutes: project?.budgetMinutes, originalBudgetText: text)
     }
     func newTask(projectID: UUID, parentID: UUID? = nil) {
         guard let snapshot = workspace.snapshot else { return }
@@ -338,13 +341,21 @@ extension TrackPresentation {
         guard case .task(let current) = sheet, current.id == draft.id, !acceptedWork else { return }
         sheet = .task(draft)
     }
-    func editConstrainingBudget(taskID: UUID) {
+    func editConstrainingBudget(_ owner: BudgetOwner) {
         guard case .task(let draft) = sheet, suspendedTaskDraft == nil, !acceptedWork,
-            let snapshot = workspace.snapshot, let ancestor = snapshot.tasks.first(where: { $0.id == taskID }),
-            ancestor.id != draft.id
+            let snapshot = workspace.snapshot
         else { return }
+        let editor: TrackSheet
+        switch owner {
+        case .project(let id):
+            guard let project = snapshot.projects.first(where: { $0.id == id }) else { return }
+            editor = .project(projectDraft(project, snapshot: snapshot))
+        case .task(let id):
+            guard let ancestor = snapshot.tasks.first(where: { $0.id == id }), id != draft.id else { return }
+            editor = .task(taskDraft(ancestor, snapshot: snapshot))
+        }
         suspendedTaskDraft = draft
-        sheet = .task(taskDraft(ancestor, snapshot: snapshot))
+        sheet = editor
         routeToken = UUID()
     }
     func cancelSheet() {
@@ -447,6 +458,13 @@ extension TrackPresentation {
         }
         return allRows(projectID: task.projectID).first(where: { $0.id == id })?.path ?? id.uuidString
     }
+    func path(_ owner: BudgetOwner) -> String {
+        switch owner {
+        case .project(let id):
+            workspace.snapshot?.projects.first { $0.id == id }?.name ?? "Missing project (\(id))"
+        case .task(let id): path(id)
+        }
+    }
     func eligible(_ id: UUID) -> Bool {
         guard let snapshot = workspace.snapshot, let task = snapshot.tasks.first(where: { $0.id == id }),
             snapshot.projects.contains(where: { $0.id == task.projectID && !$0.isArchived })
@@ -479,6 +497,17 @@ extension TrackPresentation {
             parent = byID[parentID]?.parentTaskID
         }
         reveal = TaskReveal(id: UUID(), taskID: id)
+    }
+    func revealProject(_ id: UUID) {
+        guard let project = workspace.snapshot?.projects.first(where: { $0.id == id }) else {
+            failure = "Project no longer exists: \(id)"
+            return
+        }
+        destination = .track
+        search = ""
+        selectedRow = .project(id)
+        reveal = nil
+        if project.isArchived { showArchived = true }
     }
     func completeReveal(requestID: UUID) {
         guard let request = reveal, request.id == requestID, sheet == nil,

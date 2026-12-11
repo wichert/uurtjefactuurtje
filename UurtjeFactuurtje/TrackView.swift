@@ -143,8 +143,10 @@ struct TrackView: View {
         presentation.newTask(projectID: projectID, parentID: presentation.selectedTaskID)
     }
     private func budgetMinutes(_ id: TrackRowID) -> Int64? {
-        guard case .task(let taskID) = id else { return nil }
-        return model.snapshot?.tasks.first { $0.id == taskID }?.budgetMinutes
+        switch id {
+        case .project(let id): model.snapshot?.projects.first { $0.id == id }?.budgetMinutes
+        case .task(let id): model.snapshot?.tasks.first { $0.id == id }?.budgetMinutes
+        }
     }
     private func edit(_ id: TrackRowID) {
         switch id {

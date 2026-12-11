@@ -105,7 +105,7 @@ func createMigratingTask(
         let allowance = try BudgetRules.allowance(
             in: interim, projectID: task.projectID,
             parentTaskID: task.parentTaskID, editingTaskID: task.id)
-        throw CommandError.budgetAllocation(taskID: task.id, allowance: allowance)
+        throw CommandError.budgetAllocation(owner: .task(task.id), allowance: allowance)
     }
     guard errors.isEmpty else { throw LibraryError.invalid(errors) }
     let transition = try instant.map {

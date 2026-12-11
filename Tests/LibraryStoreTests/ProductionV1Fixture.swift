@@ -33,8 +33,16 @@ let productionV2DDL =
     )
     .replacingOccurrences(of: "VALUES (1,1,7)", with: "VALUES (1,2,7)")
 
+let productionV3DDL =
+    productionV2DDL
+    .replacingOccurrences(
+        of: " end_at INTEGER, CHECK", with: " end_at INTEGER, comment TEXT NOT NULL DEFAULT '', CHECK"
+    )
+    .replacingOccurrences(of: "VALUES (1,2,7)", with: "VALUES (1,3,7)")
+
 func createProductionV1(_ url: URL) throws { try createProduction(url, productionV1DDL) }
 func createProductionV2(_ url: URL) throws { try createProduction(url, productionV2DDL) }
+func createProductionV3(_ url: URL) throws { try createProduction(url, productionV3DDL) }
 
 private func createProduction(_ url: URL, _ ddl: String) throws {
     var database: OpaquePointer?

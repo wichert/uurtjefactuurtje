@@ -70,7 +70,8 @@ private func addEntry(_ library: Library, taskID: UUID, revision: Int64) async t
         }
         await #expect(throws: CommandError.missingRecord) {
             try await library.perform(
-                .updateProject(id: UUID(), name: "Missing", rate: 0, currency: "EUR", confirmedPreviousCurrency: nil),
+                .updateProject(id: UUID(), name: "Missing", rate: 0, currency: "EUR",
+                    budgetMinutes: nil, confirmedPreviousCurrency: nil),
                 expectedRevision: before.revision)
         }
         do {
@@ -83,7 +84,8 @@ private func addEntry(_ library: Library, taskID: UUID, revision: Int64) async t
         }
         do {
             _ = try await library.perform(
-                .updateProject(id: project, name: " ", rate: -1, currency: "BAD", confirmedPreviousCurrency: nil),
+                .updateProject(id: project, name: " ", rate: -1, currency: "BAD",
+                    budgetMinutes: nil, confirmedPreviousCurrency: nil),
                 expectedRevision: before.revision)
             Issue.record("invalid project accepted")
         } catch is LibraryError {}
@@ -117,18 +119,21 @@ private func addEntry(_ library: Library, taskID: UUID, revision: Int64) async t
         }
         await #expect(throws: CommandError.currencyConfirmationRequired("EUR")) {
             try await library.perform(
-                .updateProject(id: project, name: "Client", rate: 30, currency: "USD", confirmedPreviousCurrency: nil),
+                .updateProject(id: project, name: "Client", rate: 30, currency: "USD",
+                    budgetMinutes: nil, confirmedPreviousCurrency: nil),
                 expectedRevision: before.revision)
         }
         await #expect(throws: CommandError.currencyChanged) {
             try await library.perform(
                 .updateProject(
-                    id: project, name: "Client", rate: 30, currency: "USD", confirmedPreviousCurrency: "GBP"),
+                    id: project, name: "Client", rate: 30, currency: "USD",
+                    budgetMinutes: nil, confirmedPreviousCurrency: "GBP"),
                 expectedRevision: before.revision)
         }
         #expect(try await library.snapshot() == before)
         snapshot = try await library.perform(
-            .updateProject(id: project, name: "Client", rate: 30, currency: "USD", confirmedPreviousCurrency: "EUR"),
+            .updateProject(id: project, name: "Client", rate: 30, currency: "USD",
+                budgetMinutes: nil, confirmedPreviousCurrency: "EUR"),
             expectedRevision: before.revision)
         #expect(snapshot.entries == before.entries)
         #expect(snapshot.projects[0].hourlyRate == 30 && snapshot.projects[0].currencyCode == "USD")

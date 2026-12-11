@@ -140,7 +140,8 @@ import Testing
             #expect(track.begin(token))
             let saved = try await track.workspace.enqueueSubmit(
                 .updateProject(
-                    id: projectID, name: "Edited", rate: 75, currency: "EUR", confirmedPreviousCurrency: nil),
+                    id: projectID, name: "Edited", rate: 75, currency: "EUR",
+                    budgetMinutes: nil, confirmedPreviousCurrency: nil),
                 expectedRevision: before.revision, reviewedSnapshot: before
             ).value
             track.complete(token)

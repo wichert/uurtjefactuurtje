@@ -246,7 +246,7 @@ import Testing
             let allowance = try BudgetRules.allowance(
                 in: seconds, projectID: projectID, parentTaskID: root, editingTaskID: nil)
             #expect(allowance.minimumMinutes == 0 && allowance.maximumMinutes == 30)
-            #expect(allowance.limitingAncestorID == root)
+            #expect(allowance.limitingOwner == .task(root))
             do {
                 _ = try await track.workspace.enqueueTaskCreation(
                     directory.request(start: false), expectedRevision: directory.observedRevision,
@@ -254,11 +254,69 @@ import Testing
                 ).value
                 Issue.record("Over-budget creation succeeded")
             } catch {
-                guard case CommandError.budgetAllocation(let id, let returned) = error else { throw error }
-                #expect(id == directory.id && returned == allowance)
+                guard case CommandError.budgetAllocation(let owner, let returned) = error else { throw error }
+                #expect(owner == .task(directory.id) && returned == allowance)
                 #expect(track.workspace.snapshot == seconds)
             }
         }
     }
 
+    @Test func projectBudgetIsEditedShownAndReachableFromTheTaskItLimits() async throws {
+        try await withTrack { track, _ in
+            let projectID = try await project(track, name: "Client")
+            var snapshot = try #require(track.workspace.snapshot)
+            track.editProject(projectID)
+            guard case .project(var draft) = track.sheet else {
+                Issue.record("Missing project draft")
+                return
+            }
+            #expect(!draft.budgetEnabled && draft.parsedBudget == nil)
+            draft.budgetEnabled = true
+            for invalid in ["", "0", "junk"] {
+                draft.budgetHours = invalid
+                #expect(
+                    draft.inputError(in: snapshot)
+                        == "Enter positive budget hours that represent a whole number of minutes.")
+            }
+            draft.budgetHours = "2"
+            #expect(draft.inputError(in: snapshot) == nil)
+            draft.stepBudget(by: 30)
+            #expect(draft.parsedBudget == 150)
+            track.cancelSheet()
+            _ = try await track.workspace.submit(
+                .updateProject(
+                    id: projectID, name: "Client", rate: 50, currency: "EUR",
+                    budgetMinutes: draft.parsedBudget, confirmedPreviousCurrency: nil),
+                expectedRevision: snapshot.revision)
+
+            snapshot = try #require(track.workspace.snapshot)
+            track.newTask(projectID: projectID)
+            guard case .task(var child) = track.sheet else {
+                Issue.record("Missing task draft")
+                return
+            }
+            child.name = "Unsent"
+            track.updateTaskDraft(child)
+            let owner = try #require(
+                try BudgetRules.allowance(
+                    in: snapshot, projectID: projectID, parentTaskID: nil, editingTaskID: nil
+                ).limitingOwner)
+            #expect(track.path(owner) == "Client")
+            track.editConstrainingBudget(owner)
+            guard case .project(let limiting) = track.sheet else {
+                Issue.record("Limiting project did not open")
+                return
+            }
+            // An unchanged budget keeps its exact value rather than its rounded text.
+            #expect(limiting.id == projectID && limiting.parsedBudget == 150)
+            #expect(track.begin(track.routeToken))
+            track.complete(track.routeToken)
+            guard case .task(let restored) = track.sheet else {
+                Issue.record("Task draft was not restored")
+                return
+            }
+            #expect(restored.id == child.id && restored.name == "Unsent")
+            track.cancelSheet()
+        }
+    }
 }

@@ -10,7 +10,7 @@ import Testing
     let active = ActiveTimer(entryID: entry.id, checkpointAt: 20)
     let pending = PendingSleepInterval(id: UUID(), taskID: task.id, sleepAt: 1, wakeAt: nil)
     let snapshot = LibrarySnapshot(
-        schemaVersion: 3, revision: 4, projects: [project], tasks: [task],
+        schemaVersion: 4, revision: 4, projects: [project], tasks: [task],
         entries: [entry], activeTimer: active, pendingSleepInterval: pending)
     let copy = await Task.detached { snapshot }.value
     #expect(copy == snapshot)

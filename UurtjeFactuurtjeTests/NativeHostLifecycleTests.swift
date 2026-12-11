@@ -312,7 +312,7 @@ import UserNotifications
             host.submitTimer(.start(taskID: leaf))
             await host.drain()
             host.track.newTask(projectID: projectID, parentID: root)
-            host.track.editConstrainingBudget(taskID: root)
+            host.track.editConstrainingBudget(.task(root))
             let suspended = host.track.suspendedTaskDraft
             host.recoveryPresentationHandler = { _ in }
             host.installSceneActions(workspace: {}, settings: {})
@@ -443,7 +443,7 @@ import UserNotifications
                 let baseline = BudgetWarningBatch(
                     id: UUID(),
                     warnings: [
-                        BudgetWarning(taskID: taskID, threshold: .eighty)
+                        BudgetWarning(owner: .task(taskID), threshold: .eighty)
                     ])
                 var outstanding = [baseline]
                 notices.consume(

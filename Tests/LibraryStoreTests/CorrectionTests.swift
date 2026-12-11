@@ -10,7 +10,7 @@ struct CorrectionFixture {
         pending: PendingSleepInterval? = nil, revision: Int64 = 1
     ) -> LibrarySnapshot {
         LibrarySnapshot(
-            schemaVersion: 3, revision: revision,
+            schemaVersion: 4, revision: revision,
             projects: [
                 Project(id: project, name: "Client", hourlyRate: 1, currencyCode: "EUR"),
                 Project(id: otherProject, name: "Other", hourlyRate: 2, currencyCode: "USD", isArchived: true)
@@ -42,7 +42,7 @@ struct CorrectionFixture {
         func key(_ id: UUID) -> SQLValue { .text(id.uuidString.lowercased()) }
         for project in state.projects {
             try database.runCommand(
-                "INSERT INTO projects(id,name,hourly_rate,currency_code,is_archived) VALUES (?,?,?,?,?)",
+                "INSERT INTO projects VALUES (?,?,?,?,?,NULL,0)",
                 bindings: [
                     key(project.id), .text(project.name), .text("1"), .text(project.currencyCode),
                     .integer(project.isArchived ? 1 : 0)

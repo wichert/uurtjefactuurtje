@@ -105,9 +105,17 @@ public enum SleepPlanner {
                 budgetMinutes: $0.budgetMinutes,
                 lastWarnedThreshold: BudgetRules.band(used: totals[$0.id, default: 0], budget: $0.budgetMinutes))
         }
+        let projectTotals = BudgetRules.projectUsage(in: virtual, taskUsage: totals)
+        let projects = state.projects.map {
+            Project(
+                id: $0.id, name: $0.name, hourlyRate: $0.hourlyRate, currencyCode: $0.currencyCode,
+                isArchived: $0.isArchived, budgetMinutes: $0.budgetMinutes,
+                lastWarnedThreshold: BudgetRules.band(
+                    used: projectTotals[$0.id, default: 0], budget: $0.budgetMinutes))
+        }
         return LibrarySnapshot(
             schemaVersion: virtual.schemaVersion, revision: virtual.revision,
-            projects: virtual.projects, tasks: tasks, entries: virtual.entries, activeTimer: nil,
+            projects: projects, tasks: tasks, entries: virtual.entries, activeTimer: nil,
             pendingSleepInterval: virtual.pendingSleepInterval)
     }
 }
