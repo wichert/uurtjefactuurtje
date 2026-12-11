@@ -41,6 +41,7 @@
 		A00000000000000000000023 /* EditorBudgetTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000023 /* EditorBudgetTests.swift */; };
 		A00000000000000000000024 /* EditorContextualTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000024 /* EditorContextualTests.swift */; };
 		A00000000000000000000025 /* EditorDSTTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000025 /* EditorDSTTests.swift */; };
+		A00000000000000000000032 /* EditorDateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000032 /* EditorDateTests.swift */; };
 		A00000000000000000000026 /* EditorInputTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000026 /* EditorInputTests.swift */; };
 		A00000000000000000000027 /* EditorReviewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000027 /* EditorReviewTests.swift */; };
 		A00000000000000000000028 /* MenuBarRoutingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000028 /* MenuBarRoutingTests.swift */; };
@@ -102,6 +103,7 @@
 		B00000000000000000000023 /* EditorBudgetTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorBudgetTests.swift; sourceTree = "<group>"; };
 		B00000000000000000000024 /* EditorContextualTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorContextualTests.swift; sourceTree = "<group>"; };
 		B00000000000000000000025 /* EditorDSTTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorDSTTests.swift; sourceTree = "<group>"; };
+		B00000000000000000000032 /* EditorDateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorDateTests.swift; sourceTree = "<group>"; };
 		B00000000000000000000026 /* EditorInputTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorInputTests.swift; sourceTree = "<group>"; };
 		B00000000000000000000027 /* EditorReviewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorReviewTests.swift; sourceTree = "<group>"; };
 		B00000000000000000000028 /* MenuBarRoutingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarRoutingTests.swift; sourceTree = "<group>"; };
@@ -189,6 +191,7 @@
 				B00000000000000000000023 /* EditorBudgetTests.swift */,
 				B00000000000000000000024 /* EditorContextualTests.swift */,
 				B00000000000000000000025 /* EditorDSTTests.swift */,
+				B00000000000000000000032 /* EditorDateTests.swift */,
 				B00000000000000000000026 /* EditorInputTests.swift */,
 				B00000000000000000000027 /* EditorReviewTests.swift */,
 				B00000000000000000000028 /* MenuBarRoutingTests.swift */,
@@ -351,6 +354,7 @@
 				A00000000000000000000023 /* EditorBudgetTests.swift in Sources */,
 				A00000000000000000000024 /* EditorContextualTests.swift in Sources */,
 				A00000000000000000000025 /* EditorDSTTests.swift in Sources */,
+				A00000000000000000000032 /* EditorDateTests.swift in Sources */,
 				A00000000000000000000026 /* EditorInputTests.swift in Sources */,
 				A00000000000000000000027 /* EditorReviewTests.swift in Sources */,
 				A00000000000000000000028 /* MenuBarRoutingTests.swift in Sources */,

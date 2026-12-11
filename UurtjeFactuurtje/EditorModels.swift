@@ -173,6 +173,12 @@ struct CorrectionRoute: Identifiable {
     }
     let id: UUID
     let mode: Mode
+    /// Start and end to fill in when adding time; without it, the last hour.
+    var times: ProposedTimes?
+}
+struct ProposedTimes {
+    let start: LocalCorrectionTime
+    let end: LocalCorrectionTime
 }
 enum EditorError: Error, LocalizedError {
     case invalid(String)
