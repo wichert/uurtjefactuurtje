@@ -37,13 +37,59 @@ final class NativeQuitWriteProbe: @unchecked Sendable {
 }
 
 @Suite @MainActor struct NativeHostTests {
+    @Test func projectBudgetWarningNamesAndRevealsTheProject() async throws {
+        try await withTrack { track, _ in
+            let projectID = try await project(track, name: "Client")
+            var prompts = 0
+            var delivered: [UNNotificationRequest] = []
+            var revealed: [BudgetOwner] = []
+            let notifications = BudgetNotifications(
+                path: { track.path($0) }, reveal: { revealed.append($0) },
+                authorizationStatus: { .notDetermined },
+                requestAuthorization: {
+                    prompts += 1
+                    return true
+                },
+                deliver: { delivered.append($0) })
+            notifications.consume(snapshot: track.workspace.snapshot, batches: [])
+            _ = try await track.workspace.submit(
+                .updateProject(
+                    id: projectID, name: "Client", rate: 50, currency: "EUR", budgetMinutes: 60,
+                    confirmedPreviousCurrency: nil),
+                expectedRevision: #require(track.workspace.snapshot).revision)
+            notifications.consume(
+                snapshot: track.workspace.snapshot,
+                batches: [
+                    BudgetWarningBatch(
+                        id: UUID(), warnings: [BudgetWarning(owner: .project(projectID), threshold: .eighty)])
+                ])
+            await notifications.waitForPendingDelivery()
+            #expect(prompts == 1)
+            let content = try #require(delivered.first).content
+            #expect(content.body == "Client: lifetime budget 80% reached")
+            #expect(BudgetNotifications.projectIDs(in: content.userInfo) == [projectID])
+            notifications.handleResponse(
+                actionIdentifier: UNNotificationDefaultActionIdentifier,
+                userInfo: content.userInfo, completion: {})
+            await Task { @MainActor in }.value
+            #expect(revealed == [.project(projectID)])
+
+            track.destination = .reports
+            track.revealProject(projectID)
+            #expect(track.destination == .track && track.selectedRow == .project(projectID))
+            #expect(track.failure == nil)
+            track.revealProject(UUID())
+            #expect(track.failure != nil)
+        }
+    }
+
     @Test func notificationsConsentDedupAndDefensiveResponses() async throws {
         try await withTrack { track, _ in
             let projectID = try await project(track)
             let id = try await task(track, project: projectID)
             var prompts = 0
             var delivered: [UNNotificationRequest] = []
-            var revealed: [UUID] = []
+            var revealed: [BudgetOwner] = []
             let notifications = BudgetNotifications(
                 path: { _ in "Project / Parent / Task" }, reveal: { revealed.append($0) },
                 authorizationStatus: { .notDetermined },
@@ -52,14 +98,14 @@ final class NativeQuitWriteProbe: @unchecked Sendable {
                     return true
                 },
                 deliver: { delivered.append($0) })
-            let batch = BudgetWarningBatch(id: UUID(), warnings: [BudgetWarning(taskID: id, threshold: .eighty)])
+            let batch = BudgetWarningBatch(id: UUID(), warnings: [BudgetWarning(owner: .task(id), threshold: .eighty)])
             let baseline = try #require(track.workspace.snapshot)
             notifications.consume(snapshot: baseline, batches: [batch])
             await notifications.waitForPendingDelivery()
             #expect(prompts == 0)
             #expect(delivered.isEmpty)
             let enabled = LibrarySnapshot(
-                schemaVersion: 3, revision: baseline.revision + 1,
+                schemaVersion: 4, revision: baseline.revision + 1,
                 projects: baseline.projects,
                 tasks: [TaskRecord(id: id, projectID: projectID, name: "Task", budgetMinutes: 100)],
                 entries: [], activeTimer: nil, pendingSleepInterval: nil)
@@ -96,7 +142,7 @@ final class NativeQuitWriteProbe: @unchecked Sendable {
             #expect(completions == 3)
             // Queue behind the response'statement MainActor hop, without timer notification daemon.
             await Task { @MainActor in }.value
-            #expect(revealed == [id])
+            #expect(revealed == [.task(id)])
 
             var deniedPrompts = 0
             var deniedDeliveries = 0

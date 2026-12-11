@@ -363,10 +363,18 @@ struct WorkspaceOperations: Sendable {
     private func setConfirmed(_ value: LibrarySnapshot, publishedMutation: Bool = true) {
         if publishedMutation, let before = snapshot, value.revision > before.revision {
             let previous = Dictionary(uniqueKeysWithValues: before.tasks.map { ($0.id, $0.lastWarnedThreshold) })
-            let increases = value.tasks.sorted { $0.id.uuidString < $1.id.uuidString }.compactMap { task in
+            let previousProjects = Dictionary(
+                uniqueKeysWithValues: before.projects.map { ($0.id, $0.lastWarnedThreshold) })
+            let taskIncreases = value.tasks.sorted { $0.id.uuidString < $1.id.uuidString }.compactMap { task in
                 task.lastWarnedThreshold.rawValue > (previous[task.id] ?? .none).rawValue
-                    ? BudgetWarning(taskID: task.id, threshold: task.lastWarnedThreshold) : nil
+                    ? BudgetWarning(owner: .task(task.id), threshold: task.lastWarnedThreshold) : nil
             }
+            let projectIncreases = value.projects.sorted { $0.id.uuidString < $1.id.uuidString }
+                .compactMap { project in
+                    project.lastWarnedThreshold.rawValue > (previousProjects[project.id] ?? .none).rawValue
+                        ? BudgetWarning(owner: .project(project.id), threshold: project.lastWarnedThreshold) : nil
+                }
+            let increases = taskIncreases + projectIncreases
             if !increases.isEmpty { budgetWarnings.append(BudgetWarningBatch(id: UUID(), warnings: increases)) }
         }
         snapshot = value

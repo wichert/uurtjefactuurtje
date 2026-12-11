@@ -123,7 +123,7 @@ import Testing
             child.budgetHours = "17.5"
             child.migrationAccepted = true
             track.updateTaskDraft(child)
-            track.editConstrainingBudget(taskID: root)
+            track.editConstrainingBudget(.task(root))
             guard case .task(let ancestor) = track.sheet else {
                 Issue.record("Missing ancestor")
                 return

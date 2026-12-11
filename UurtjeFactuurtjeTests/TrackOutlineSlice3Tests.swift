@@ -198,7 +198,7 @@ import Testing
             func snapshot(tasks: [TaskRecord], entries: [TimeEntry], active: ActiveTimer? = nil)
                 -> LibrarySnapshot {
                 LibrarySnapshot(
-                    schemaVersion: 3, revision: base.revision, projects: base.projects,
+                    schemaVersion: 4, revision: base.revision, projects: base.projects,
                     tasks: tasks, entries: entries, activeTimer: active, pendingSleepInterval: nil)
             }
             let huge = TimeEntry(id: UUID(), taskID: first, startAt: 0, endAt: Int64.max)
@@ -304,7 +304,7 @@ extension TrackOutlineSlice3Tests {
             _ = try await track.workspace.submit(
                 .updateProject(
                     id: projectID, name: "Renamed", rate: existing.hourlyRate,
-                    currency: existing.currencyCode, confirmedPreviousCurrency: nil),
+                    currency: existing.currencyCode, budgetMinutes: nil, confirmedPreviousCurrency: nil),
                 expectedRevision: revision)
             #expect(track.outlineRows().first?.title == "Renamed")
             _ = try await track.workspace.submit(

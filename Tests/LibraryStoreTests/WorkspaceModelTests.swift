@@ -65,9 +65,11 @@ private actor WorkspaceTestGate {
         #expect(saved.activeTimer?.checkpointAt == 5800)
         #expect(saved.tasks.first { $0.id == leaf }?.name == "Saved")
         let batch = try #require(model.budgetWarnings.first)
-        #expect(batch.warnings.map(\.taskID) == [parent, leaf].sorted { $0.uuidString < $1.uuidString })
-        #expect(batch.warnings.first { $0.taskID == parent }?.threshold == .eighty)
-        #expect(batch.warnings.first { $0.taskID == leaf }?.threshold == .hundred)
+        #expect(
+            batch.warnings.map(\.owner)
+                == [parent, leaf].sorted { $0.uuidString < $1.uuidString }.map(BudgetOwner.task))
+        #expect(batch.warnings.first { $0.owner == .task(parent) }?.threshold == .eighty)
+        #expect(batch.warnings.first { $0.owner == .task(leaf) }?.threshold == .hundred)
         _ = try await model.enqueueTimer(.checkpoint).value
         #expect(model.budgetWarnings.count == 1)
         model.dismissBudgetWarning(batch.id)
@@ -80,15 +82,15 @@ private actor WorkspaceTestGate {
         let enabled = try await model.submit(
             .editTask(id: leaf, name: "Enabled", budgetMinutes: 50), expectedRevision: reset.revision)
         #expect(model.budgetWarnings.count == 1)
-        #expect(model.budgetWarnings[0].warnings == [BudgetWarning(taskID: leaf, threshold: .hundred)])
+        #expect(model.budgetWarnings[0].warnings == [BudgetWarning(owner: .task(leaf), threshold: .hundred)])
         fixture.clock.set(5860)
         do {
             _ = try await model.submit(
                 .editTask(id: leaf, name: "Too large", budgetMinutes: 101), expectedRevision: enabled.revision)
             Issue.record("allocation unexpectedly succeeded")
-        } catch CommandError.budgetAllocation(let id, let allowance) {
-            #expect(id == leaf)
-            #expect(allowance.limitingAncestorID == parent)
+        } catch CommandError.budgetAllocation(let owner, let allowance) {
+            #expect(owner == .task(leaf))
+            #expect(allowance.limitingOwner == .task(parent))
             #expect(allowance.maximumMinutes == 100)
         }
         #expect(model.snapshot == enabled)
@@ -594,7 +596,8 @@ extension WorkspaceModelTests {
         #expect(model.availability == .ready)
         let projectEdit = try await model.submit(
             .updateProject(
-                id: fixture.project, name: "Client", rate: 42, currency: "EUR", confirmedPreviousCurrency: nil),
+                id: fixture.project, name: "Client", rate: 42, currency: "EUR",
+                budgetMinutes: nil, confirmedPreviousCurrency: nil),
             expectedRevision: edited.revision)
         #expect(projectEdit.activeTimer == switched.activeTimer)
         await #expect(throws: CommandError.recoveryRequired) {
@@ -1346,7 +1349,8 @@ private func editorOperations(_ probe: EditorOperationProbe) -> WorkspaceOperati
                     path == "performBudget"
                     ? .editTask(id: fixture.second, name: "Edited", budgetMinutes: 100)
                     : .updateProject(
-                        id: fixture.project, name: "Edited", rate: 2, currency: "EUR", confirmedPreviousCurrency: nil)
+                        id: fixture.project, name: "Edited", rate: 2, currency: "EUR",
+                        budgetMinutes: nil, confirmedPreviousCurrency: nil)
                 editor = model.enqueueSubmit(command, expectedRevision: reviewed.revision, reviewedSnapshot: reviewed)
             }
             #expect(model.snapshot == reviewed)
@@ -1539,7 +1543,8 @@ private func editorOperations(_ probe: EditorOperationProbe) -> WorkspaceOperati
                 editor = model.enqueueSubmit(
                     .updateProject(
                         id: fixture.project, name: "Stale", rate: 2,
-                        currency: "EUR", confirmedPreviousCurrency: nil), expectedRevision: before.revision)
+                        currency: "EUR",
+                        budgetMinutes: nil, confirmedPreviousCurrency: nil), expectedRevision: before.revision)
             }
             await gate.release()
             let tick = try await checkpoint.value
@@ -1564,11 +1569,12 @@ private func editorOperations(_ probe: EditorOperationProbe) -> WorkspaceOperati
         var operations = editorOperations(probe)
         operations.perform = { library, command, revision in
             await probe.write("perform", revision: revision)
-            if case .updateProject(let id, _, _, _, _) = command {
+            if case .updateProject(let id, _, _, _, _, _) = command {
                 _ = try await library.perform(
                     .updateProject(
                         id: id, name: "External", rate: 3,
-                        currency: "EUR", confirmedPreviousCurrency: nil), expectedRevision: revision)
+                        currency: "EUR",
+                        budgetMinutes: nil, confirmedPreviousCurrency: nil), expectedRevision: revision)
             }
             return try await library.perform(command, expectedRevision: revision)
         }
@@ -1577,7 +1583,7 @@ private func editorOperations(_ probe: EditorOperationProbe) -> WorkspaceOperati
             _ = try await library.perform(
                 .updateProject(
                     id: request.projectID, name: "External", rate: 3,
-                    currency: "EUR", confirmedPreviousCurrency: nil), expectedRevision: revision)
+                    currency: "EUR", budgetMinutes: nil, confirmedPreviousCurrency: nil), expectedRevision: revision)
             return try await library.createTaskOwned(
                 request, expectedRevision: revision,
                 ownedTimerEntryID: owned, instant: instant)
@@ -1605,7 +1611,8 @@ private func editorOperations(_ probe: EditorOperationProbe) -> WorkspaceOperati
                 editor = model.enqueueSubmit(
                     .updateProject(
                         id: projectID, name: "Editor", rate: 2,
-                        currency: "EUR", confirmedPreviousCurrency: nil), expectedRevision: before.revision,
+                        currency: "EUR",
+                        budgetMinutes: nil, confirmedPreviousCurrency: nil), expectedRevision: before.revision,
                     reviewedSnapshot: before)
             }
             await #expect(
@@ -1667,7 +1674,8 @@ private func editorOperations(_ probe: EditorOperationProbe) -> WorkspaceOperati
                 editor = model.enqueueSubmit(
                     .updateProject(
                         id: fixture.project, name: "Once", rate: 2,
-                        currency: "EUR", confirmedPreviousCurrency: nil), expectedRevision: before.revision,
+                        currency: "EUR",
+                        budgetMinutes: nil, confirmedPreviousCurrency: nil), expectedRevision: before.revision,
                     reviewedSnapshot: before)
             }
             await #expect(throws: LibraryAccessError.publicationIndeterminate) { try await editor.value }
@@ -1929,9 +1937,9 @@ extension EditorQueueTests {
             do {
                 _ = try await model.enqueueTaskCreation(request, expectedRevision: before.revision).value
                 Issue.record("allocation accepted")
-            } catch CommandError.budgetAllocation(let task, let allowance) {
-                #expect(task == request.id && allowance.maximumMinutes == 1)
-                #expect(allowance.limitingAncestorID == fixture.first)
+            } catch CommandError.budgetAllocation(let owner, let allowance) {
+                #expect(owner == .task(request.id) && allowance.maximumMinutes == 1)
+                #expect(allowance.limitingOwner == .task(fixture.first))
             }
             #expect(fixture.clock.reads == reads + 1)
             #expect(model.snapshot == before && model.budgetWarnings.isEmpty)

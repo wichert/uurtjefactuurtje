@@ -37,7 +37,7 @@ private func addProject(_ store: isolated Storage, id: String, name: String = "C
             #expect(try Data(contentsOf: url) == original)
             let store = try Storage(privateDatabaseAt: url)
             let snapshot = try await store.snapshot()
-            #expect(snapshot.schemaVersion == 3 && snapshot.revision == 0 && snapshot.projects.isEmpty)
+            #expect(snapshot.schemaVersion == 4 && snapshot.revision == 0 && snapshot.projects.isEmpty)
             await store.close()
             await #expect(throws: StorageError.unavailable) { try await store.snapshot() }
             let reopened = try Storage(privateDatabaseAt: url)
@@ -51,7 +51,7 @@ private func addProject(_ store: isolated Storage, id: String, name: String = "C
             let project = UUID().uuidString.lowercased()
             let task = UUID().uuidString.lowercased()
             try raw(url, """
-                INSERT INTO projects VALUES ('\(project)', 'Client', '1', 'EUR', 0);
+                INSERT INTO projects VALUES ('\(project)', 'Client', '1', 'EUR', 0, NULL, 0);
                 INSERT INTO tasks VALUES ('\(task)', '\(project)', NULL, 'Work', NULL, 0);
                 INSERT INTO pending_sleep_intervals VALUES ('\(UUID().uuidString.lowercased())', '\(task)', 100, NULL);
                 """)
@@ -73,12 +73,13 @@ private func addProject(_ store: isolated Storage, id: String, name: String = "C
         for mutation in [
             "CREATE VIEW extra AS SELECT * FROM projects",
             "DROP TRIGGER active_timer_insert_valid",
-            "UPDATE library_metadata SET schema_version=4",
-            "INSERT INTO projects VALUES ('ABC', 'Client', '1', 'EUR', 0)",
-            "INSERT INTO projects VALUES ('00000000-0000-0000-0000-000000000001', 'Client', '01', 'EUR', 0)",
-            "INSERT INTO projects VALUES ('00000000-0000-0000-0000-000000000001', CAST(x'ff' AS TEXT), '1', 'EUR', 0)",
+            "UPDATE library_metadata SET schema_version=5",
+            "INSERT INTO projects VALUES ('ABC', 'Client', '1', 'EUR', 0, NULL, 0)",
+            "INSERT INTO projects VALUES ('00000000-0000-0000-0000-000000000001', 'Client', '01', 'EUR', 0, NULL, 0)",
             "INSERT INTO projects VALUES ('00000000-0000-0000-0000-000000000001', " +
-                "CAST(x'610062' AS TEXT), '1', 'EUR', 0)",
+                "CAST(x'ff' AS TEXT), '1', 'EUR', 0, NULL, 0)",
+            "INSERT INTO projects VALUES ('00000000-0000-0000-0000-000000000001', " +
+                "CAST(x'610062' AS TEXT), '1', 'EUR', 0, NULL, 0)",
             "INSERT INTO tasks VALUES ('00000000-0000-0000-0000-000000000002', " +
                 "'00000000-0000-0000-0000-000000000001', NULL, 'Task', NULL, 0)"
         ] {
@@ -316,7 +317,7 @@ extension StorageTests {
             """)
         let library = try await Library.open(at: root)
         let value = try await library.snapshot()
-        #expect(value.schemaVersion == 3 && value.revision == 7)
+        #expect(value.schemaVersion == 4 && value.revision == 7)
         #expect(value.tasks.first { $0.id == parent }?.budgetMinutes == nil)
         #expect(value.tasks.first { $0.id == leaf }?.budgetMinutes == 90)
         #expect(value.tasks.first { $0.id == one }?.budgetMinutes == 1)
@@ -343,7 +344,7 @@ extension StorageTests {
         await checked.close()
         // A real second project isolates the composite parent FK from projects(id).
         let secondProject = UUID().uuidString.lowercased()
-        try raw(url, "INSERT INTO projects VALUES ('\(secondProject)','Second','1','USD',0)")
+        try raw(url, "INSERT INTO projects VALUES ('\(secondProject)','Second','1','USD',0,NULL,0)")
         #expect(throws: StorageError.self) {
             try raw(
                 url,

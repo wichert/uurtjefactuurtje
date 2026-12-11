@@ -34,6 +34,55 @@ enum RateInput {
     }
 }
 
+/// The optional lifetime budget of a project or task, with its constraints shown below the field.
+private struct BudgetFields<Draft: BudgetDraft, Constraints: View>: View {
+    @Binding var draft: Draft
+    @ViewBuilder let constraints: Constraints
+
+    var body: some View {
+        Toggle("Lifetime budget (optional)", isOn: $draft.budgetEnabled)
+        if draft.budgetEnabled {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Budget (hours)")
+                HStack {
+                    TextField("For example \(BudgetInput.text(150))", text: $draft.budgetHours)
+                        .labelsHidden().accessibilityLabel("Lifetime budget in hours")
+                        .frame(maxWidth: 200)
+                    Button {
+                        draft.stepBudget(by: -30)
+                    } label: {
+                        Image(systemName: "minus")
+                    }
+                    .accessibilityLabel("Decrease budget by 30 minutes")
+                    .help("Decrease by 0.5 hours (30 minutes)")
+                    .disabled(draft.budgetAfterStep(by: -30) == nil)
+                    Button {
+                        draft.stepBudget(by: 30)
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                    .accessibilityLabel("Increase budget by 30 minutes")
+                    .help("Increase by 0.5 hours (30 minutes)")
+                    .disabled(draft.budgetAfterStep(by: 30) == nil)
+                }
+                constraints
+            }
+        }
+    }
+}
+
+private struct BudgetRange: View {
+    let allowance: BudgetAllowance
+
+    var body: some View {
+        let minimum = ReportFormatting.budgetHours(seconds: allowance.minimumMinutes * 60)
+        let maximum = allowance.maximumMinutes.map { ReportFormatting.budgetHours(seconds: $0 * 60) }
+        Text("Range: \(minimum)–\(maximum ?? "unlimited"). Whole minutes; lifetime budget.")
+            .font(.callout).foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 struct ProjectSheet: View {
     let presentation: TrackPresentation
     let token: UUID
@@ -83,6 +132,7 @@ struct ProjectSheet: View {
                     )
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
+                BudgetFields(draft: $draft) { constraints }
                 if let original = model.snapshot?.projects.first(where: { $0.id == draft.id }),
                     original.currencyCode != draft.currencyCode {
                     Toggle(
@@ -154,6 +204,17 @@ struct ProjectSheet: View {
         .disabled(presentation.acceptedWork)
         .onChange(of: draft.currencyCode) { _, _ in draft.confirmedPreviousCurrency = nil }
     }
+    @ViewBuilder private var constraints: some View {
+        if let snapshot = model.snapshot {
+            switch Result(catching: { try BudgetRules.allowance(in: snapshot, projectID: draft.id) }) {
+            case .success(let allowance):
+                BudgetRange(allowance: allowance)
+            case .failure(let error):
+                Text(String(describing: error)).foregroundStyle(.red).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
     private func save(archive: Bool?) {
         guard let latest = model.snapshot, !libraryChanged else {
             error = "Review the changed library first."
@@ -173,11 +234,13 @@ struct ProjectSheet: View {
                 return
             }
             if draft.isNew {
-                command = .createProject(id: draft.id, name: draft.name, rate: rate, currency: draft.currencyCode)
+                command = .createProject(
+                    id: draft.id, name: draft.name, rate: rate, currency: draft.currencyCode,
+                    budgetMinutes: draft.parsedBudget)
             } else {
                 command = .updateProject(
                     id: draft.id, name: draft.name, rate: rate, currency: draft.currencyCode,
-                    confirmedPreviousCurrency: draft.confirmedPreviousCurrency)
+                    budgetMinutes: draft.parsedBudget, confirmedPreviousCurrency: draft.confirmedPreviousCurrency)
             }
         }
         guard presentation.begin(token) else { return }
@@ -227,36 +290,7 @@ struct TaskSheet: View {
                         TextField("Task name", text: $draft.name)
                             .labelsHidden().accessibilityLabel("Task name")
                     }
-                    Toggle("Lifetime budget (optional)", isOn: $draft.budgetEnabled)
-                    if draft.budgetEnabled {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Budget (hours)")
-                            HStack {
-                                TextField("For example \(BudgetInput.text(150))", text: $draft.budgetHours)
-                                    .labelsHidden().accessibilityLabel("Lifetime budget in hours")
-                                    .frame(maxWidth: 200)
-                                Button {
-                                    draft.stepBudget(by: -30)
-                                    sync()
-                                } label: {
-                                    Image(systemName: "minus")
-                                }
-                                .accessibilityLabel("Decrease budget by 30 minutes")
-                                .help("Decrease by 0.5 hours (30 minutes)")
-                                .disabled(draft.budgetAfterStep(by: -30) == nil)
-                                Button {
-                                    draft.stepBudget(by: 30)
-                                    sync()
-                                } label: {
-                                    Image(systemName: "plus")
-                                }
-                                .accessibilityLabel("Increase budget by 30 minutes")
-                                .help("Increase by 0.5 hours (30 minutes)")
-                                .disabled(draft.budgetAfterStep(by: 30) == nil)
-                            }
-                            constraints
-                        }
-                    }
+                    BudgetFields(draft: $draft) { constraints }
                     if draft.isNew && needsMigration {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(
@@ -324,22 +358,18 @@ struct TaskSheet: View {
                     parentTaskID: draft.parentID, editingTaskID: draft.isNew ? nil : draft.id)
             }) {
             case .success(let allowance):
-                let minimum = ReportFormatting.budgetHours(seconds: allowance.minimumMinutes * 60)
-                let maximum = allowance.maximumMinutes.map { ReportFormatting.budgetHours(seconds: $0 * 60) }
-                Text("Range: \(minimum)–\(maximum ?? "unlimited"). Whole minutes; lifetime budget.")
-                    .font(.callout).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let id = allowance.limitingAncestorID {
+                BudgetRange(allowance: allowance)
+                if let owner = allowance.limitingOwner {
                     Button {
                         sync()
-                        presentation.editConstrainingBudget(taskID: id)
+                        presentation.editConstrainingBudget(owner)
                     } label: {
-                        Text("Edit limiting budget: \(presentation.path(id))")
+                        Text("Edit limiting budget: \(presentation.path(owner))")
                             .multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .buttonStyle(.link)
-                    .accessibilityLabel("Edit limiting budget: \(presentation.path(id))")
+                    .accessibilityLabel("Edit limiting budget: \(presentation.path(owner))")
                 }
             case .failure(let error):
                 Text(String(describing: error)).foregroundStyle(.red).textSelection(.enabled)

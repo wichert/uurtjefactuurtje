@@ -225,7 +225,7 @@ private let schema: [(String, String, String)] = [
     ),
     (
         "table", "projects",
-        "CREATE TABLE projects (id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL CHECK (length(trim(name)) > 0), hourly_rate TEXT NOT NULL, currency_code TEXT NOT NULL CHECK (length(currency_code) = 3), is_archived INTEGER NOT NULL DEFAULT 0 CHECK (is_archived IN (0, 1)))"
+        "CREATE TABLE projects (id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL CHECK (length(trim(name)) > 0), hourly_rate TEXT NOT NULL, currency_code TEXT NOT NULL CHECK (length(currency_code) = 3), is_archived INTEGER NOT NULL DEFAULT 0 CHECK (is_archived IN (0, 1)), budget_minutes INTEGER CHECK (budget_minutes > 0), last_warned_threshold INTEGER NOT NULL DEFAULT 0 CHECK (last_warned_threshold IN (0, 80, 100)))"
     ),
     (
         "table", "tasks",
@@ -270,7 +270,17 @@ private let schema: [(String, String, String)] = [
 
 private let commentColumn = "comment TEXT NOT NULL DEFAULT ''"
 
-private let schemaV2: [(String, String, String)] = schema.map { type, name, sql in
+private let projectBudgetColumns = [
+    "budget_minutes INTEGER CHECK (budget_minutes > 0)",
+    "last_warned_threshold INTEGER NOT NULL DEFAULT 0 CHECK (last_warned_threshold IN (0, 80, 100))"
+]
+
+private let schemaV3: [(String, String, String)] = schema.map { type, name, sql in
+    guard name == "projects" else { return (type, name, sql) }
+    return (type, name, projectBudgetColumns.reduce(sql) { $0.replacingOccurrences(of: ", \($1)", with: "") })
+}
+
+private let schemaV2: [(String, String, String)] = schemaV3.map { type, name, sql in
     (type, name, name == "time_entries" ? sql.replacingOccurrences(of: " \(commentColumn),", with: "") : sql)
 }
 
@@ -328,16 +338,22 @@ private func decodeSnapshot(_ database: SQLConnection) throws -> LibrarySnapshot
         try (integer($0, 0), integer($0, 1), integer($0, 2))
     }
     guard meta.count == 1, meta[0].0 == 1 else { throw StorageError.invalidStorage("metadata singleton") }
-    guard meta[0].1 == 3 else { throw StorageError.unsupportedSchema(meta[0].1) }
+    guard meta[0].1 == 4 else { throw StorageError.unsupportedSchema(meta[0].1) }
     let projects = try database.rows(
-        "SELECT id, name, hourly_rate, currency_code, is_archived FROM projects ORDER BY id"
+        """
+        SELECT id, name, hourly_rate, currency_code, is_archived, budget_minutes, last_warned_threshold
+        FROM projects ORDER BY id
+        """
     ) { statement in
+        guard let warning = WarningThreshold(rawValue: try integer(statement, 6)) else {
+            throw StorageError.invalidStorage("warning")
+        }
         let flag = try integer(statement, 4)
         guard flag == 0 || flag == 1 else { throw StorageError.invalidStorage("boolean") }
         return try Project(
             id: uuid(statement, 0), name: text(statement, 1), hourlyRate: rate(statement, 2),
             currencyCode: text(statement, 3),
-            isArchived: flag == 1)
+            isArchived: flag == 1, budgetMinutes: optionalInteger(statement, 5), lastWarnedThreshold: warning)
     }
     let tasks = try database.rows(
         "SELECT id, project_id, parent_task_id, name, budget_minutes, last_warned_threshold FROM tasks ORDER BY id"
@@ -376,22 +392,31 @@ private func decodeSnapshot(_ database: SQLConnection) throws -> LibrarySnapshot
     return snapshot
 }
 
-// Called only inside the initializer's transaction, after exact older-shape/integrity checks.
+// The migrations below are called only inside the initializer's transaction, after exact
+// older-shape/integrity checks.
 private func addEntryComments(_ database: SQLConnection) throws {
     try database.exec("ALTER TABLE time_entries ADD COLUMN \(commentColumn)")
-    try database.exec("UPDATE library_metadata SET schema_version=3 WHERE id=1")
+}
+
+private func addProjectBudgets(_ database: SQLConnection) throws {
+    for column in projectBudgetColumns { try database.exec("ALTER TABLE projects ADD COLUMN \(column)") }
+    try database.exec("UPDATE library_metadata SET schema_version=4 WHERE id=1")
     guard database.changes == 1 else { throw StorageError.invalidStorage("metadata singleton") }
 }
 
 private func migrateV2(_ database: SQLConnection) throws {
     try addEntryComments(database)
+    try migrateV3(database)
+}
+
+private func migrateV3(_ database: SQLConnection) throws {
+    try addProjectBudgets(database)
     try checkSchema(database)
     try checkIntegrity(database)
     _ = try load(database)
 }
 
 private func migrateV1(_ database: SQLConnection) throws {
-    // Called only inside the initializer's transaction, after exact v1 shape/integrity checks.
     // Inspect every stored budget before any ALTER/UPDATE: numeric affinity would otherwise let the
     // `/ 60` arithmetic silently sanitize TEXT/BLOB/REAL values instead of failing closed.
     let stored = try database.rows("SELECT budget_seconds FROM tasks WHERE budget_seconds IS NOT NULL") {
@@ -409,6 +434,7 @@ private func migrateV1(_ database: SQLConnection) throws {
         END
         """)
     try addEntryComments(database)
+    try addProjectBudgets(database)
     // Recovery now has exactly one durable issue; existing single-row data needs no value rewrite.
     try database.exec("DROP INDEX one_unknown_wake")
     try database.exec("CREATE UNIQUE INDEX one_unknown_wake ON pending_sleep_intervals((1))")
@@ -418,17 +444,32 @@ private func migrateV1(_ database: SQLConnection) throws {
     let errors = SnapshotValidator.violations(in: candidate, now: nil).filter { $0.code != .warning }
     // Reject rounding-induced allocation conflicts; never expand ancestors.
     guard errors.isEmpty else { throw LibraryError.invalid(errors) }
-    let totals = try BudgetRules.usage(in: candidate)
-    for task in candidate.tasks {
-        let band = BudgetRules.band(used: totals[task.id, default: 0], budget: task.budgetMinutes)
-        if band != task.lastWarnedThreshold {
-            try database.run(
-                "UPDATE tasks SET last_warned_threshold=? WHERE id=?",
-                [.integer(band.rawValue), .text(task.id.uuidString.lowercased())])
-            guard database.changes == 1 else { throw StorageError.invalidStorage("unexpected affected row count") }
-        }
+    for (sql, bindings) in try staleBandUpdates(in: candidate) {
+        try database.run(sql, bindings)
+        guard database.changes == 1 else { throw StorageError.invalidStorage("unexpected affected row count") }
     }
     _ = try load(database)
+}
+
+// Single-row updates that bring every stored warning band in line with the candidate's usage.
+private func staleBandUpdates(in candidate: LibrarySnapshot) throws -> [(sql: String, bindings: [SQLValue])] {
+    func update(_ table: String, _ id: UUID, _ band: WarningThreshold) -> (sql: String, bindings: [SQLValue]) {
+        (
+            "UPDATE \(table) SET last_warned_threshold=? WHERE id=?",
+            [.integer(band.rawValue), .text(id.uuidString.lowercased())]
+        )
+    }
+    let totals = try BudgetRules.usage(in: candidate)
+    let projectTotals = BudgetRules.projectUsage(in: candidate, taskUsage: totals)
+    let tasks = candidate.tasks.compactMap { task in
+        let band = BudgetRules.band(used: totals[task.id, default: 0], budget: task.budgetMinutes)
+        return band == task.lastWarnedThreshold ? nil : update("tasks", task.id, band)
+    }
+    let projects = candidate.projects.compactMap { project in
+        let band = BudgetRules.band(used: projectTotals[project.id, default: 0], budget: project.budgetMinutes)
+        return band == project.lastWarnedThreshold ? nil : update("projects", project.id, band)
+    }
+    return tasks + projects
 }
 
 private func load(_ database: SQLConnection, now: Int64? = nil) throws -> LibrarySnapshot {
@@ -465,6 +506,10 @@ actor Storage {
                 try checkIntegrity(database)
                 try migrateV2(database)
             case 3:
+                try checkSchema(database, expectedSchema: schemaV3)
+                try checkIntegrity(database)
+                try migrateV3(database)
+            case 4:
                 try checkSchema(database)
                 try checkIntegrity(database)
                 _ = try load(database)
@@ -502,7 +547,7 @@ actor Storage {
             try database.exec("BEGIN IMMEDIATE")
             do {
                 for (_, _, statement) in schema { try database.exec(statement) }
-                try database.exec("INSERT INTO library_metadata (id, schema_version, revision) VALUES (1, 3, 0)")
+                try database.exec("INSERT INTO library_metadata (id, schema_version, revision) VALUES (1, 4, 0)")
                 try database.exec("COMMIT")
             } catch {
                 try? database.exec("ROLLBACK")
@@ -557,14 +602,8 @@ actor Storage {
         let candidate = try decodeSnapshot(connection)
         let errors = SnapshotValidator.violations(in: candidate, now: now).filter { $0.code != .warning }
         guard errors.isEmpty else { throw LibraryError.invalid(errors) }
-        let totals = try BudgetRules.usage(in: candidate)
-        for task in candidate.tasks {
-            let band = BudgetRules.band(used: totals[task.id, default: 0], budget: task.budgetMinutes)
-            if band != task.lastWarnedThreshold {
-                try runCommand(
-                    "UPDATE tasks SET last_warned_threshold=? WHERE id=?",
-                    bindings: [.integer(band.rawValue), .text(task.id.uuidString.lowercased())], expectedChanges: 1)
-            }
+        for (sql, bindings) in try staleBandUpdates(in: candidate) {
+            try runCommand(sql, bindings: bindings, expectedChanges: 1)
         }
     }
 

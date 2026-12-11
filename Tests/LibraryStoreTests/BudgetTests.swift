@@ -12,7 +12,7 @@ import Testing
         pending: PendingSleepInterval? = nil
     ) -> LibrarySnapshot {
         LibrarySnapshot(
-            schemaVersion: 3, revision: 0,
+            schemaVersion: 4, revision: 0,
             projects: [Project(id: budgetProjectID, name: "Client", hourlyRate: 1, currencyCode: "EUR")],
             tasks: tasks, entries: entries, activeTimer: timer, pendingSleepInterval: pending)
     }
@@ -63,13 +63,13 @@ import Testing
         ]
         let value = snapshot(tasks: rows)
         let allocations = try BudgetRules.allocations(in: value)
-        #expect(allocations.first { $0.taskID == root }?.allocatedMinutes == 100)
-        #expect(allocations.first { $0.taskID == child }?.allocatedMinutes == 40)
+        #expect(allocations.first { $0.owner == .task(root) }?.allocatedMinutes == 100)
+        #expect(allocations.first { $0.owner == .task(child) }?.allocatedMinutes == 40)
         #expect(!SnapshotValidator.violations(in: value).contains { $0.code == .allocation })
         let allowance = try BudgetRules.allowance(
             in: value, projectID: budgetProjectID,
             parentTaskID: bridge, editingTaskID: child)
-        #expect(allowance.limitingAncestorID == root)
+        #expect(allowance.limitingOwner == .task(root))
         #expect(allowance.maximumMinutes == 60)
         #expect(allowance.minimumMinutes == 40)
         let intermediate = try BudgetRules.allowance(
@@ -98,15 +98,15 @@ import Testing
                 sibling, parent: root,
                 budget: 40)
         ])
-        #expect(try BudgetRules.allocations(in: removed).first { $0.taskID == root }?.allocatedMinutes == 100)
+        #expect(try BudgetRules.allocations(in: removed).first { $0.owner == .task(root) }?.allocatedMinutes == 100)
         #expect(!SnapshotValidator.violations(in: removed).contains { $0.code == .allocation })
         let huge = snapshot(tasks: [
             task(root, budget: .max), task(child, parent: root, budget: .max),
             task(sibling, parent: root, budget: .max)
         ])
         #expect(
-            try BudgetRules.allocations(in: huge).first { $0.taskID == root }?.allocatedMinutes == Decimal(Int64.max)
-                * 2)
+            try BudgetRules.allocations(in: huge).first { $0.owner == .task(root) }?.allocatedMinutes
+                == Decimal(Int64.max) * 2)
     }
 
     @Test func lifetimeRollupCheckpointZeroAndPendingExclusion() throws {

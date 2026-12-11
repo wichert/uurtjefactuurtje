@@ -54,7 +54,8 @@ import Testing
             return
         }
         let edited = try await library.perform(
-            .updateProject(id: project, name: "Updated", rate: 2, currency: "EUR", confirmedPreviousCurrency: nil),
+            .updateProject(id: project, name: "Updated", rate: 2, currency: "EUR",
+                budgetMinutes: nil, confirmedPreviousCurrency: nil),
             expectedRevision: result.snapshot.revision)
         #expect(try await library.migrationUndoAvailability() == availability)
         let undone = try await library.undoTaskMigration(receiptID: receipt)
@@ -438,9 +439,9 @@ extension TaskMigrationTests {
                 invalid, expectedRevision: running.revision,
                 ownedTimerEntryID: active, instant: nil, checkpointAt: 126)
             Issue.record("allocation unexpectedly accepted")
-        } catch CommandError.budgetAllocation(let id, let allowance) {
-            #expect(id == child)
-            #expect(allowance.limitingAncestorID == parent && allowance.maximumMinutes == 2)
+        } catch CommandError.budgetAllocation(let owner, let allowance) {
+            #expect(owner == .task(child))
+            #expect(allowance.limitingOwner == .task(parent) && allowance.maximumMinutes == 2)
         }
         #expect(try await library.snapshot() == running)
         let request = TaskCreationRequest(

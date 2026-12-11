@@ -12,16 +12,21 @@ public struct Project: Identifiable, Equatable, Sendable {
     public let hourlyRate: Decimal
     public let currencyCode: String
     public let isArchived: Bool
+    public let budgetMinutes: Int64?
+    public let lastWarnedThreshold: WarningThreshold
 
     public init(
         id: UUID, name: String, hourlyRate: Decimal, currencyCode: String,
-        isArchived: Bool = false
+        isArchived: Bool = false, budgetMinutes: Int64? = nil,
+        lastWarnedThreshold: WarningThreshold = .none
     ) {
         self.id = id
         self.name = name
         self.hourlyRate = hourlyRate
         self.currencyCode = currencyCode
         self.isArchived = isArchived
+        self.budgetMinutes = budgetMinutes
+        self.lastWarnedThreshold = lastWarnedThreshold
     }
 }
 
@@ -156,7 +161,11 @@ extension LibrarySnapshot {
         func reviewed(_ value: LibrarySnapshot) -> LibrarySnapshot {
             LibrarySnapshot(
                 schemaVersion: value.schemaVersion, revision: 0,
-                projects: value.projects,
+                projects: value.projects.map {
+                    Project(
+                        id: $0.id, name: $0.name, hourlyRate: $0.hourlyRate, currencyCode: $0.currencyCode,
+                        isArchived: $0.isArchived, budgetMinutes: $0.budgetMinutes, lastWarnedThreshold: .none)
+                },
                 tasks: value.tasks.map {
                     TaskRecord(
                         id: $0.id, projectID: $0.projectID, parentTaskID: $0.parentTaskID,

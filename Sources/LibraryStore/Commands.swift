@@ -1,10 +1,10 @@
 import Foundation
 
 public enum WorkspaceCommand: Sendable {
-    case createProject(id: UUID, name: String, rate: Decimal, currency: String)
+    case createProject(id: UUID, name: String, rate: Decimal, currency: String, budgetMinutes: Int64? = nil)
     case updateProject(
         id: UUID, name: String, rate: Decimal, currency: String,
-        confirmedPreviousCurrency: String?)
+        budgetMinutes: Int64?, confirmedPreviousCurrency: String?)
     case setArchived(id: UUID, archived: Bool)
     case createTask(id: UUID, projectID: UUID, parentID: UUID?, name: String, budgetMinutes: Int64? = nil)
     case renameTask(id: UUID, name: String)
@@ -14,6 +14,7 @@ public enum WorkspaceCommand: Sendable {
     var changesBudget: Bool {
         switch self {
         case .createTask, .editTask, .deleteTask: true
+        case .updateProject(_, _, _, _, let budgetMinutes, _): budgetMinutes != nil
         default: false
         }
     }
@@ -24,7 +25,7 @@ public enum CommandError: Error, Equatable, Sendable {
     case migrationConfirmationRequired, genericNameConflict, undoUnavailable
     case currencyConfirmationRequired(String)
     case currencyChanged
-    case budgetAllocation(taskID: UUID, allowance: BudgetAllowance)
+    case budgetAllocation(owner: BudgetOwner, allowance: BudgetAllowance)
 }
 
 func taskForInsertion(
@@ -87,19 +88,21 @@ extension Library {
                     for: command)
             }
             switch command {
-            case .createProject(let id, let title, let rate, let currency):
+            case .createProject(let id, let title, let rate, let currency, let budgetMinutes):
                 guard !before.projects.contains(where: { $0.id == id }) else { throw CommandError.alreadyExists }
-                let project = Project(id: id, name: name(title), hourlyRate: rate, currencyCode: currency)
+                let project = Project(
+                    id: id, name: name(title), hourlyRate: rate, currencyCode: currency,
+                    budgetMinutes: budgetMinutes)
                 try validate(projects: before.projects + [project])
                 var value = rate
                 try database.runCommand(
-                    "INSERT INTO projects(id,name,hourly_rate,currency_code) VALUES (?,?,?,?)",
+                    "INSERT INTO projects(id,name,hourly_rate,currency_code,budget_minutes) VALUES (?,?,?,?,?)",
                     bindings: [
                         key(id), .text(project.name),
                         .text(NSDecimalString(&value, Locale(identifier: "en_US_POSIX"))),
-                        .text(currency)
+                        .text(currency), budgetMinutes.map(SQLValue.integer) ?? .null
                     ], expectedChanges: 1)
-            case .updateProject(let id, let title, let rate, let currency, let confirmed):
+            case .updateProject(let id, let title, let rate, let currency, let budgetMinutes, let confirmed):
                 guard let old = before.projects.first(where: { $0.id == id }) else { throw CommandError.missingRecord }
                 if let confirmed, confirmed != old.currencyCode { throw CommandError.currencyChanged }
                 if old.currencyCode != currency,
@@ -111,15 +114,16 @@ extension Library {
                 }
                 let project = Project(
                     id: id, name: name(title), hourlyRate: rate,
-                    currencyCode: currency, isArchived: old.isArchived)
+                    currencyCode: currency, isArchived: old.isArchived,
+                    budgetMinutes: budgetMinutes, lastWarnedThreshold: old.lastWarnedThreshold)
                 try validate(projects: before.projects.map { $0.id == id ? project : $0 })
                 var value = rate
                 try database.runCommand(
-                    "UPDATE projects SET name=?,hourly_rate=?,currency_code=? WHERE id=?",
+                    "UPDATE projects SET name=?,hourly_rate=?,currency_code=?,budget_minutes=? WHERE id=?",
                     bindings: [
                         .text(project.name),
                         .text(NSDecimalString(&value, Locale(identifier: "en_US_POSIX"))),
-                        .text(currency), key(id)
+                        .text(currency), budgetMinutes.map(SQLValue.integer) ?? .null, key(id)
                     ], expectedChanges: 1)
             case .setArchived(let id, let archived):
                 if archived, let active = before.activeTimer,
@@ -201,20 +205,21 @@ extension Library {
 
 extension Library {
     /// Throws when `candidate` violates snapshot invariants, reporting budget allocation
-    /// failures against the task the command creates or edits.
+    /// failures against the task or project the command creates or edits.
     fileprivate static func validateCandidate(_ candidate: LibrarySnapshot, for command: WorkspaceCommand) throws {
         let errors = SnapshotValidator.violations(in: candidate).filter { $0.code != .warning }
         if errors.contains(where: { $0.code == .allocation }) {
-            let editedID: UUID?
             switch command {
-            case .createTask(let id, _, _, _, _), .editTask(let id, _, _): editedID = id
-            default: editedID = nil
-            }
-            if let id = editedID, let task = candidate.tasks.first(where: { $0.id == id }) {
+            case .createTask(let id, _, _, _, _), .editTask(let id, _, _):
+                guard let task = candidate.tasks.first(where: { $0.id == id }) else { break }
                 let allowance = try BudgetRules.allowance(
                     in: candidate, projectID: task.projectID,
                     parentTaskID: task.parentTaskID, editingTaskID: id)
-                throw CommandError.budgetAllocation(taskID: id, allowance: allowance)
+                throw CommandError.budgetAllocation(owner: .task(id), allowance: allowance)
+            case .updateProject(let id, _, _, _, _, _):
+                let allowance = try BudgetRules.allowance(in: candidate, projectID: id)
+                throw CommandError.budgetAllocation(owner: .project(id), allowance: allowance)
+            default: break
             }
         }
         guard errors.isEmpty else { throw LibraryError.invalid(errors) }

@@ -44,7 +44,7 @@ import Testing
                 """)
             let library = try await Library.open(at: root)
             let state = try await library.snapshot()
-            #expect(state.schemaVersion == 3 && state.revision == 7)
+            #expect(state.schemaVersion == 4 && state.revision == 7)
             #expect(state.tasks.first?.budgetMinutes == 90)
             #expect(
                 Set(state.entries.map(\.id)) == [closed, open] && state.entries.allSatisfy { $0.comment.isEmpty })

@@ -3,9 +3,9 @@ import LibraryStore
 import UserNotifications
 
 @MainActor final class BudgetNotifications: NSObject, UNUserNotificationCenterDelegate {
-    private nonisolated static let maximumTaskIDs = 128
-    private let path: @MainActor (UUID) -> String
-    private let reveal: @MainActor (UUID) -> Void
+    private nonisolated static let maximumIDs = 128
+    private let path: @MainActor (BudgetOwner) -> String
+    private let reveal: @MainActor (BudgetOwner) -> Void
     private let authorizationStatus: @MainActor () async -> UNAuthorizationStatus
     private let requestAuthorization: @MainActor () async throws -> Bool
     private let deliver: @MainActor (UNNotificationRequest) async throws -> Void
@@ -18,8 +18,8 @@ import UserNotifications
     private var pending: Task<Void, Never>?
 
     convenience init(
-        path: @escaping @MainActor (UUID) -> String,
-        reveal: @escaping @MainActor (UUID) -> Void,
+        path: @escaping @MainActor (BudgetOwner) -> String,
+        reveal: @escaping @MainActor (BudgetOwner) -> Void,
         center: UNUserNotificationCenter = .current()
     ) {
         self.init(
@@ -32,8 +32,8 @@ import UserNotifications
 
     // This initializer never obtains a notification center, including in unbundled tests.
     init(
-        path: @escaping @MainActor (UUID) -> String,
-        reveal: @escaping @MainActor (UUID) -> Void,
+        path: @escaping @MainActor (BudgetOwner) -> String,
+        reveal: @escaping @MainActor (BudgetOwner) -> Void,
         authorizationStatus: @escaping @MainActor () async -> UNAuthorizationStatus,
         requestAuthorization: @escaping @MainActor () async throws -> Bool,
         deliver: @escaping @MainActor (UNNotificationRequest) async throws -> Void
@@ -65,11 +65,15 @@ import UserNotifications
             return
         }
         let previousTasks = Dictionary(uniqueKeysWithValues: before.tasks.map { ($0.id, $0) })
+        let previousProjects = Dictionary(uniqueKeysWithValues: before.projects.map { ($0.id, $0) })
         let enabled =
             snapshot.revision > before.revision
-            && snapshot.tasks.contains {
+            && (snapshot.tasks.contains {
                 $0.budgetMinutes != nil && previousTasks[$0.id]?.budgetMinutes == nil
             }
+                || snapshot.projects.contains {
+                    $0.budgetMinutes != nil && previousProjects[$0.id]?.budgetMinutes == nil
+                })
         baseline = snapshot
         let shouldRequest = enabled && !authorizationAttempted
 
@@ -92,17 +96,26 @@ import UserNotifications
         guard seenBatchIDs.insert(batch.id).inserted else { return nil }
         let warnings = batch.warnings.filter { $0.threshold != .none }
         guard !warnings.isEmpty else { return nil }
-        let shown = warnings.prefix(Self.maximumTaskIDs)
+        let shown = warnings.prefix(Self.maximumIDs)
         let content = UNMutableNotificationContent()
         content.sound = .default
         content.title = "Budget warning"
         content.body = shown.map {
-            "\(path($0.taskID)): lifetime budget \($0.threshold.rawValue)% reached"
+            "\(path($0.owner)): lifetime budget \($0.threshold.rawValue)% reached"
         }.joined(separator: "\n")
         if shown.count < warnings.count {
             content.body += "\nAnd \(warnings.count - shown.count) more budget warnings."
         }
-        content.userInfo = ["taskIDs": shown.map { $0.taskID.uuidString.lowercased() }]
+        var taskIDs: [String] = []
+        var projectIDs: [String] = []
+        for warning in shown {
+            switch warning.owner {
+            case .project(let id): projectIDs.append(id.uuidString.lowercased())
+            case .task(let id): taskIDs.append(id.uuidString.lowercased())
+            }
+        }
+        if !taskIDs.isEmpty { content.userInfo["taskIDs"] = taskIDs }
+        if !projectIDs.isEmpty { content.userInfo["projectIDs"] = projectIDs }
         return UNNotificationRequest(
             identifier: "budget.\(batch.id.uuidString.lowercased())",
             content: content,
@@ -140,7 +153,7 @@ import UserNotifications
     }
 
     func notify(id: UUID, title: String, body: String, taskIDs: [UUID] = []) {
-        guard taskIDs.count <= Self.maximumTaskIDs,
+        guard taskIDs.count <= Self.maximumIDs,
             Set(taskIDs).count == taskIDs.count,
             seenNoticeIDs.insert(id).inserted
         else { return }
@@ -171,8 +184,16 @@ import UserNotifications
     func waitForPendingDelivery() async { await pending?.value }
 
     nonisolated static func taskIDs(in userInfo: [AnyHashable: Any]) -> [UUID]? {
-        guard let values = userInfo["taskIDs"] as? [Any],
-            (1...maximumTaskIDs).contains(values.count)
+        ids("taskIDs", in: userInfo)
+    }
+
+    nonisolated static func projectIDs(in userInfo: [AnyHashable: Any]) -> [UUID]? {
+        ids("projectIDs", in: userInfo)
+    }
+
+    private nonisolated static func ids(_ key: String, in userInfo: [AnyHashable: Any]) -> [UUID]? {
+        guard let values = userInfo[key] as? [Any],
+            (1...maximumIDs).contains(values.count)
         else { return nil }
         var result: [UUID] = []
         var seen = Set<UUID>()
@@ -207,8 +228,9 @@ import UserNotifications
     ) {
         defer { completion() }
         guard actionIdentifier == UNNotificationDefaultActionIdentifier,
-            let id = Self.taskIDs(in: userInfo)?.first
+            let owner = Self.taskIDs(in: userInfo)?.first.map(BudgetOwner.task)
+                ?? Self.projectIDs(in: userInfo)?.first.map(BudgetOwner.project)
         else { return }
-        Task { @MainActor [weak self] in self?.reveal(id) }
+        Task { @MainActor [weak self] in self?.reveal(owner) }
     }
 }

@@ -47,7 +47,7 @@ extension ContextualTaskBudgetTests {
     ) async throws {
         let projectID = location.projectID
         let root = location.root
-        track.editConstrainingBudget(taskID: root)
+        track.editConstrainingBudget(.task(root))
         #expect(track.suspendedTaskDraft?.generatedBudgetMinutes == 33)
         guard case .task(let ancestor) = track.sheet else {
             Issue.record("Missing ancestor")

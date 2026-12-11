@@ -38,7 +38,7 @@ import Testing
     }
 
     private func snapshot(
-        version: Int64 = 3, revision: Int64 = 0, projects: [Project]? = nil,
+        version: Int64 = 4, revision: Int64 = 0, projects: [Project]? = nil,
         tasks: [TaskRecord]? = nil, entries: [TimeEntry] = [],
         timer: ActiveTimer? = nil,
         sleep: PendingSleepInterval? = nil

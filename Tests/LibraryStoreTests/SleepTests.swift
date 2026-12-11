@@ -11,7 +11,7 @@ private struct SleepFixture: Sendable {
         renamed: Bool = false
     ) -> LibrarySnapshot {
         LibrarySnapshot(
-            schemaVersion: 3, revision: 0,
+            schemaVersion: 4, revision: 0,
             projects: [
                 Project(id: project, name: "Client", hourlyRate: 1, currencyCode: "EUR", isArchived: archived),
                 Project(id: otherProject, name: "Other", hourlyRate: 2, currencyCode: "USD")
@@ -46,7 +46,7 @@ private struct SleepFixture: Sendable {
         func key(_ id: UUID) -> SQLValue { .text(id.uuidString.lowercased()) }
         for project in state.projects {
             try database.runCommand(
-                "INSERT INTO projects(id,name,hourly_rate,currency_code,is_archived) VALUES (?,?,?,?,?)",
+                "INSERT INTO projects VALUES (?,?,?,?,?,NULL,0)",
                 bindings: [
                     key(project.id), .text(project.name), .text("1"), .text(project.currencyCode),
                     .integer(project.isArchived ? 1 : 0)

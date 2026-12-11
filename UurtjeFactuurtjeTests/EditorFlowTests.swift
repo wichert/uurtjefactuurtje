@@ -60,9 +60,9 @@ import Testing
             let statement = try #require(track.workspace.snapshot)
             _ = try BudgetRules.allowance(in: statement, projectID: projectID, parentTaskID: root, editingTaskID: leaf)
             _ = try BudgetRules.allocations(in: statement)
-            track.editConstrainingBudget(taskID: root)
+            track.editConstrainingBudget(.task(root))
             #expect(track.suspendedTaskDraft?.name == "Unsent name")
-            track.editConstrainingBudget(taskID: leaf)
+            track.editConstrainingBudget(.task(leaf))
             #expect(track.suspendedTaskDraft?.id == leaf)
             track.cancelSheet()
             guard case .task(let restored) = track.sheet else {
@@ -71,7 +71,7 @@ import Testing
             }
             #expect(restored.name == "Unsent name")
             #expect(restored.budgetHours == "17.5")
-            track.editConstrainingBudget(taskID: root)
+            track.editConstrainingBudget(.task(root))
             let token = track.routeToken
             #expect(track.begin(token))
             track.complete(token)
@@ -152,13 +152,15 @@ import Testing
             do {
                 _ = try await track.workspace.submit(
                     .updateProject(
-                        id: projectID, name: "Project", rate: 1, currency: "USD", confirmedPreviousCurrency: nil),
+                        id: projectID, name: "Project", rate: 1, currency: "USD",
+                        budgetMinutes: nil, confirmedPreviousCurrency: nil),
                     expectedRevision: before.revision)
                 Issue.record("Missing currency consent accepted")
             } catch { #expect(track.workspace.snapshot == before) }
             _ = try await track.workspace.submit(
                 .updateProject(
-                    id: projectID, name: "Project", rate: 1, currency: "USD", confirmedPreviousCurrency: "EUR"),
+                    id: projectID, name: "Project", rate: 1, currency: "USD",
+                    budgetMinutes: nil, confirmedPreviousCurrency: "EUR"),
                 expectedRevision: before.revision)
             track.editProject(projectID)
             guard case .project(let draft) = track.sheet else {
@@ -271,7 +273,7 @@ import Testing
         let owner = TaskRecord(id: UUID(), projectID: project.id, name: "Leaf")
         let pending = PendingSleepInterval(id: UUID(), taskID: owner.id, sleepAt: 100, wakeAt: nil)
         let statement = LibrarySnapshot(
-            schemaVersion: 3, revision: 0, projects: [project], tasks: [owner],
+            schemaVersion: 4, revision: 0, projects: [project], tasks: [owner],
             entries: [], activeTimer: nil, pendingSleepInterval: pending)
         #expect(throws: (any Error).self) { try SleepPlanner.include(pending, endAt: nil, in: statement) }
         var utc = Calendar(identifier: .gregorian)
@@ -294,7 +296,7 @@ import Testing
         #expect(try SleepPlanner.include(pending, endAt: explicitInstant, in: statement).pending == pending)
         let known = PendingSleepInterval(id: UUID(), taskID: owner.id, sleepAt: 100, wakeAt: 217)
         let knownSnapshot = LibrarySnapshot(
-            schemaVersion: 3, revision: 0, projects: [project], tasks: [owner],
+            schemaVersion: 4, revision: 0, projects: [project], tasks: [owner],
             entries: [], activeTimer: nil, pendingSleepInterval: known)
         let knownPlan = try SleepPlanner.include(known, endAt: nil, in: knownSnapshot)
         switch knownPlan.correction.draft {
@@ -310,7 +312,7 @@ import Testing
         let entry = TimeEntry(id: UUID(), taskID: owner.id, startAt: 10, endAt: nil)
         let active = ActiveTimer(entryID: entry.id, checkpointAt: 90)
         let interrupted = LibrarySnapshot(
-            schemaVersion: 3, revision: 0, projects: [project], tasks: [owner],
+            schemaVersion: 4, revision: 0, projects: [project], tasks: [owner],
             entries: [entry], activeTimer: active, pendingSleepInterval: nil)
         #expect(try SleepPlanner.interruption(endAt: 90, in: interrupted).requestedEnd == 90)
         #expect(try SleepPlanner.interruption(endAt: nil, in: interrupted).correction == nil)

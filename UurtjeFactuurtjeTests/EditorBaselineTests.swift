@@ -55,7 +55,7 @@ import Testing
                 return
             }
             #expect(edited.reviewedSnapshot == current && edited.observedRevision == current.revision)
-            track.editConstrainingBudget(taskID: root)
+            track.editConstrainingBudget(.task(root))
             guard case .task(let ancestor) = track.sheet else {
                 Issue.record("Missing ancestor edit")
                 return
@@ -129,7 +129,7 @@ import Testing
             let renamed = try await track.workspace.submit(
                 .renameTask(id: root, name: "Changed root"),
                 expectedRevision: original.revision)
-            track.editConstrainingBudget(taskID: root)
+            track.editConstrainingBudget(.task(root))
             guard case .task(let ancestor) = track.sheet else {
                 Issue.record("Missing ancestor")
                 return
@@ -138,7 +138,7 @@ import Testing
                 ancestor, renamed: renamed, suspended: track.suspendedTaskDraft, original: original)
             track.cancelSheet()
             try verifyCancelledDraft(track: track, original: original)
-            track.editConstrainingBudget(taskID: root)
+            track.editConstrainingBudget(.task(root))
             let token = track.routeToken
             guard case .task(let savingAncestor) = track.sheet else {
                 Issue.record("Missing second ancestor")

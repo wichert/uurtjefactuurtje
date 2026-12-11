@@ -303,7 +303,7 @@ extension ReportsPresentationTests {
         let sibling = UUID()
         func snapshot(_ limit: Int64, _ first: Int64, _ second: Int64) -> LibrarySnapshot {
             LibrarySnapshot(
-                schemaVersion: 3, revision: 0,
+                schemaVersion: 4, revision: 0,
                 projects: [Project(id: projectID, name: "Client", hourlyRate: 60, currencyCode: "EUR")],
                 tasks: [
                     TaskRecord(id: root, projectID: projectID, name: "Root", budgetMinutes: limit),
@@ -319,7 +319,7 @@ extension ReportsPresentationTests {
         }
         let locale = Locale(identifier: "en_US_POSIX")
         let exact = try BudgetRules.allocations(in: snapshot(60, 30, 30))
-        let allocation = try #require(exact.first { $0.taskID == root })
+        let allocation = try #require(exact.first { $0.owner == .task(root) })
         #expect(allocation.allocatedMinutes == 60, "Do not double-count the grandchild through its budgeted parent")
         #expect(
             ReportFormatting.budgetAllocation(
@@ -327,14 +327,14 @@ extension ReportsPresentationTests {
                 budget: allocation.limitMinutes, locale: locale)
                 == "Allocated 1 h / 1 h; 0 h unallocated")
         let nearly = try BudgetRules.allocations(in: snapshot(60, 30, 29))
-        let near = try #require(nearly.first { $0.taskID == root })
+        let near = try #require(nearly.first { $0.owner == .task(root) })
         #expect(
             ReportFormatting.budgetAllocation(
                 allocated: near.allocatedMinutes, budget: near.limitMinutes,
                 locale: locale)
                 == "Allocated ≈0.98 h / 1 h; ≈0.02 h unallocated")
         let excessive = snapshot(.max, .max, .max)
-        let huge = try #require(try BudgetRules.allocations(in: excessive).first { $0.taskID == root })
+        let huge = try #require(try BudgetRules.allocations(in: excessive).first { $0.owner == .task(root) })
         #expect(huge.allocatedMinutes == Decimal(Int64.max) * 2)
         #expect(SnapshotValidator.violations(in: excessive).contains { $0.code == .allocation && $0.recordID == root })
         #expect(
@@ -372,7 +372,7 @@ extension ReportsPresentationTests {
             #expect(
                 Set(amountsBefore.map { ReportFormatting.amount($0, locale: locale) }) == Set(["EUR 60.00", "JPY 60"]))
             for allocation in try BudgetRules.allocations(in: before) {
-                let used = try workspace.budgetUsage()[allocation.taskID] ?? 0
+                let used = try workspace.budgetUsage()[allocation.owner.id] ?? 0
                 _ = ReportFormatting.budgetHours(seconds: used, locale: locale)
                 _ = ReportFormatting.budgetBalance(used: used, budget: allocation.limitMinutes, locale: locale)
                 _ = ReportFormatting.budgetAllocation(

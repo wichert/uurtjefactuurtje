@@ -49,46 +49,16 @@ struct TaskDeletionDraft: Identifiable {
     var targetTaskID: UUID?
     var reviewedSnapshot: LibrarySnapshot?
 }
-struct ProjectDraft: Identifiable {
-    let id: UUID
-    let isNew: Bool
-    let observedRevision: Int64
-    var name: String
-    var rateText: String
-    var currencyCode: String
-    var confirmedPreviousCurrency: String?
-    var archiveConfirmed: Bool
-    var reviewedSnapshot: LibrarySnapshot?
-    func inputError(in snapshot: LibrarySnapshot) -> String? {
-        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if name.isEmpty { return "Enter a project name." }
-        if name.contains("\0") { return "Remove the null character from the project name." }
-        if !isNew && !snapshot.projects.contains(where: { $0.id == id }) {
-            return "This project no longer exists."
-        }
-        if RateInput.parse(rateText) == nil { return "Enter a nonnegative decimal rate without grouping separators." }
-        if !Locale.commonISOCurrencyCodes.contains(currencyCode) {
-            return "Enter an uppercase ISO currency code, for example EUR or USD."
-        }
-        return nil
-    }
+/// An optional lifetime budget being edited, for a project or a task.
+protocol BudgetDraft {
+    var budgetEnabled: Bool { get set }
+    var budgetHours: String { get set }
+    var originalBudgetMinutes: Int64? { get }
+    var originalBudgetText: String { get }
+    var generatedBudgetMinutes: Int64? { get set }
+    var generatedBudgetText: String? { get set }
 }
-struct TaskDraft: Identifiable {
-    let id: UUID
-    let isNew: Bool
-    var observedRevision: Int64
-    var projectID: UUID
-    var parentID: UUID?
-    var name: String
-    var migrationAccepted: Bool
-    var budgetEnabled: Bool
-    var budgetHours: String
-    let originalBudgetMinutes: Int64?
-    let originalBudgetText: String
-    var reviewedSnapshot: LibrarySnapshot?
-    var generatedBudgetMinutes: Int64?
-    var generatedBudgetText: String?
-
+extension BudgetDraft {
     var parsedBudget: Int64? { budgetValue() }
 
     func budgetValue(locale: Locale = .current) -> Int64? {
@@ -126,6 +96,58 @@ struct TaskDraft: Identifiable {
         budgetHours = text
     }
 
+    var budgetError: String? {
+        guard budgetEnabled && parsedBudget == nil else { return nil }
+        return "Enter positive budget hours that represent a whole number of minutes."
+    }
+}
+struct ProjectDraft: Identifiable, BudgetDraft {
+    let id: UUID
+    let isNew: Bool
+    let observedRevision: Int64
+    var name: String
+    var rateText: String
+    var currencyCode: String
+    var confirmedPreviousCurrency: String?
+    var archiveConfirmed: Bool
+    var reviewedSnapshot: LibrarySnapshot?
+    var budgetEnabled = false
+    var budgetHours = ""
+    var originalBudgetMinutes: Int64?
+    var originalBudgetText = ""
+    var generatedBudgetMinutes: Int64?
+    var generatedBudgetText: String?
+
+    func inputError(in snapshot: LibrarySnapshot) -> String? {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.isEmpty { return "Enter a project name." }
+        if name.contains("\0") { return "Remove the null character from the project name." }
+        if !isNew && !snapshot.projects.contains(where: { $0.id == id }) {
+            return "This project no longer exists."
+        }
+        if RateInput.parse(rateText) == nil { return "Enter a nonnegative decimal rate without grouping separators." }
+        if !Locale.commonISOCurrencyCodes.contains(currencyCode) {
+            return "Enter an uppercase ISO currency code, for example EUR or USD."
+        }
+        return budgetError
+    }
+}
+struct TaskDraft: Identifiable, BudgetDraft {
+    let id: UUID
+    let isNew: Bool
+    var observedRevision: Int64
+    var projectID: UUID
+    var parentID: UUID?
+    var name: String
+    var migrationAccepted: Bool
+    var budgetEnabled: Bool
+    var budgetHours: String
+    let originalBudgetMinutes: Int64?
+    let originalBudgetText: String
+    var reviewedSnapshot: LibrarySnapshot?
+    var generatedBudgetMinutes: Int64?
+    var generatedBudgetText: String?
+
     func inputError(in snapshot: LibrarySnapshot) -> String? {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         if name.isEmpty { return "Enter a task name." }
@@ -148,10 +170,7 @@ struct TaskDraft: Identifiable {
         }) {
             return "A task with this name already exists under this parent. Choose a different name."
         }
-        if budgetEnabled && parsedBudget == nil {
-            return "Enter positive budget hours that represent a whole number of minutes."
-        }
-        return nil
+        return budgetError
     }
     mutating func relocate(projectID: UUID, parentID: UUID?) {
         if self.projectID != projectID || self.parentID != parentID { migrationAccepted = false }
