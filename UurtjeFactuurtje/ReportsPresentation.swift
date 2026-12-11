@@ -953,6 +953,15 @@ struct TaskFilterOption: Identifiable, Equatable, Sendable {
 }
 
 extension ReportsPresentation {
+    var canAddTimesheetEntry: Bool {
+        track.workspace.snapshot?.tasks.contains { track.eligible($0.id) } ?? false
+    }
+
+    /// Adds time from the timesheet, starting with the filtered task if time can be added to it.
+    func addTimesheetEntry() {
+        track.addTime(taskID: scopeTaskID.flatMap { track.eligible($0) ? $0 : nil })
+    }
+
     func deleteTimesheetRow(_ row: TimesheetRow) {
         guard row.isEditable else { return }
         selectedEntryID = row.id

@@ -49,6 +49,9 @@ import SwiftUI
 
             Spacer()
 
+            Button("Add time…") { reports.addTimesheetEntry() }
+                .disabled(!reports.canAddTimesheetEntry)
+
             Text("Total: \(ReportFormatting.totalTime(seconds: reports.timesheetTotalSeconds))")
                 .font(.headline.monospacedDigit())
         }

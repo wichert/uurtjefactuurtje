@@ -12,6 +12,7 @@ import Observation
     private(set) var preview: CorrectionPreview?
     private(set) var deletion: DeletionPreview?
     private(set) var confirmationIsStale = false
+    @ObservationIgnored private var endDateChosen = false
     var calendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
@@ -109,8 +110,34 @@ import Observation
             year: value.components.year, month: value.components.month,
             day: value.components.day, hour: value.components.hour, minute: value.components.minute)
         guard changed != original else { return value }
-        changed.second = 0
+        // Seconds are not shown, so a change of date alone must not drop them.
+        let sameTime = changed.hour == original.hour && changed.minute == original.minute
+        changed.second = sameTime ? value.components.second : 0
         return LocalCorrectionTime(components: changed)
+    }
+
+    private static func days(from old: LocalCorrectionTime, to new: LocalCorrectionTime) -> Int {
+        let calendar = pickerCalendar
+        return calendar.dateComponents(
+            [.day], from: calendar.startOfDay(for: pickerDate(for: old)),
+            to: calendar.startOfDay(for: pickerDate(for: new))
+        ).day ?? 0
+    }
+
+    /// Moving the start to another day takes the end along, which keeps the local times and any
+    /// midnight crossing, until the user has chosen a date for the end.
+    func changeStart(to value: LocalCorrectionTime) {
+        let days = Self.days(from: start, to: value)
+        start = value
+        guard days != 0, !endDateChosen,
+            let moved = Self.pickerCalendar.date(byAdding: .day, value: days, to: Self.pickerDate(for: end))
+        else { return }
+        end = Self.applyingPickerDate(moved, to: end)
+    }
+
+    func changeEnd(to value: LocalCorrectionTime) {
+        if Self.days(from: end, to: value) != 0 { endDateChosen = true }
+        end = value
     }
     func duration() throws -> Int64 {
         try EntryInterval(
