@@ -4,6 +4,7 @@ import SwiftUI
 @MainActor struct ProjectReportView: View {
     let reports: ReportsPresentation
     let locale: Locale
+    @State private var selection: TimesheetRow.ID?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -68,7 +69,7 @@ import SwiftUI
     }
 
     private var timesheetsTable: some View {
-        Table(reports.timesheetRows) {
+        Table(reports.timesheetRows, selection: $selection) {
             TableColumn("Date") { row in
                 Text(ReportFormatting.date(row.startAt, calendar: reports.calendar, locale: locale))
                     .monospacedDigit()
@@ -128,6 +129,11 @@ import SwiftUI
                     .disabled(!row.isEditable)
                 Button("Delete…", role: .destructive) { reports.deleteTimesheetRow(row) }
                     .disabled(!row.isEditable)
+            }
+        } primaryAction: { selected in
+            // Double-click.
+            if let id = selected.first, let row = reports.timesheetRows.first(where: { $0.id == id }) {
+                reports.editTimesheetRow(row)
             }
         }
     }

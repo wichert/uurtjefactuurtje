@@ -819,9 +819,10 @@ struct TaskFilterOption: Identifiable, Equatable, Sendable {
             )
         }
 
+        // Most recent first.
         rows.sort {
-            if $0.startAt != $1.startAt { return $0.startAt < $1.startAt }
-            if $0.endAt != $1.endAt { return $0.endAt < $1.endAt }
+            if $0.startAt != $1.startAt { return $0.startAt > $1.startAt }
+            if $0.endAt != $1.endAt { return $0.endAt > $1.endAt }
             return $0.id.uuidString < $1.id.uuidString
         }
 
