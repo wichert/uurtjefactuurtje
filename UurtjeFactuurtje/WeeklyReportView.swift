@@ -366,7 +366,8 @@ private struct WeekBlockCardView: View {
     }
 
     private var tooltipSummary: String {
-        "\(block.projectName)\n\(block.taskName)\n\(timeRangeText)\nDuration: \(durationText)"
+        let summary = "\(block.projectName)\n\(block.taskName)\n\(timeRangeText)\nDuration: \(durationText)"
+        return block.comment.isEmpty ? summary : "\(summary)\n\n\(block.comment)"
     }
 
     var body: some View {
@@ -424,27 +425,48 @@ private struct WeekBlockCardView: View {
         }
         .help(tooltipSummary)
         .popover(isPresented: $isHovered, arrowEdge: .trailing) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 5) {
-                    Text(block.style.markerSymbol)
-                        .foregroundStyle(block.style.accentColor)
-                    Text(block.projectName)
-                        .font(.subheadline.weight(.semibold))
-                }
-                Text(block.taskName)
-                    .font(.callout)
-                Text(timeRangeText)
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                Text("Duration: \(durationText)")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
-            .padding(10)
+            WeekBlockDetails(block: block, timeRangeText: timeRangeText, durationText: durationText)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(block.projectName), \(block.taskName)")
-        .accessibilityValue("\(timeRangeText), \(durationText)")
+        .accessibilityValue(
+            block.comment.isEmpty
+                ? "\(timeRangeText), \(durationText)" : "\(timeRangeText), \(durationText), \(block.comment)")
+    }
+}
+
+/// What hovering over a block shows.
+struct WeekBlockDetails: View {
+    let block: WeekTimeBlock
+    let timeRangeText: String
+    let durationText: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 5) {
+                Text(block.style.markerSymbol)
+                    .foregroundStyle(block.style.accentColor)
+                Text(block.projectName)
+                    .font(.subheadline.weight(.semibold))
+            }
+            Text(block.taskName)
+                .font(.callout)
+            Text(timeRangeText)
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+            Text("Duration: \(durationText)")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+            if !block.comment.isEmpty {
+                Divider()
+                Text(block.comment)
+                    .font(.callout)
+                    .lineLimit(12)
+                    .frame(maxWidth: 260, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(10)
     }
 }
 

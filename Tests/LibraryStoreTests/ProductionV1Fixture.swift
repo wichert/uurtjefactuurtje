@@ -25,12 +25,23 @@ INSERT INTO library_metadata VALUES (1,1,7);
 """
 // swiftlint:enable line_length
 
-func createProductionV1(_ url: URL) throws {
+let productionV2DDL =
+    productionV1DDL
+    .replacingOccurrences(of: "budget_seconds", with: "budget_minutes")
+    .replacingOccurrences(
+        of: " ON pending_sleep_intervals((1)) WHERE wake_at IS NULL", with: " ON pending_sleep_intervals((1))"
+    )
+    .replacingOccurrences(of: "VALUES (1,1,7)", with: "VALUES (1,2,7)")
+
+func createProductionV1(_ url: URL) throws { try createProduction(url, productionV1DDL) }
+func createProductionV2(_ url: URL) throws { try createProduction(url, productionV2DDL) }
+
+private func createProduction(_ url: URL, _ ddl: String) throws {
     var database: OpaquePointer?
     let resultCode = sqlite3_open_v2(url.path, &database, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil)
-    guard resultCode == SQLITE_OK, let database else { throw StorageError.sqlite(resultCode, "open v1") }
+    guard resultCode == SQLITE_OK, let database else { throw StorageError.sqlite(resultCode, "open fixture") }
     defer { sqlite3_close_v2(database) }
-    let result = sqlite3_exec(database, productionV1DDL, nil, nil, nil)
+    let result = sqlite3_exec(database, ddl, nil, nil, nil)
     guard result == SQLITE_OK else {
         throw StorageError.sqlite(result, String(cString: sqlite3_errmsg(database)))
     }

@@ -10,7 +10,7 @@ struct CorrectionFixture {
         pending: PendingSleepInterval? = nil, revision: Int64 = 1
     ) -> LibrarySnapshot {
         LibrarySnapshot(
-            schemaVersion: 2, revision: revision,
+            schemaVersion: 3, revision: revision,
             projects: [
                 Project(id: project, name: "Client", hourlyRate: 1, currencyCode: "EUR"),
                 Project(id: otherProject, name: "Other", hourlyRate: 2, currencyCode: "USD", isArchived: true)
@@ -58,16 +58,24 @@ struct CorrectionFixture {
         }
         for entry in state.entries {
             try database.runCommand(
-                "INSERT INTO time_entries(id,task_id,start_at,end_at) VALUES (?,?,?,?)",
+                "INSERT INTO time_entries(id,task_id,start_at,end_at,comment) VALUES (?,?,?,?,?)",
                 bindings: [
                     key(entry.id), key(entry.taskID), .integer(entry.startAt),
-                    entry.endAt.map(SQLValue.integer) ?? .null
+                    entry.endAt.map(SQLValue.integer) ?? .null, .text(entry.comment)
                 ], expectedChanges: 1)
         }
         if let timer = state.activeTimer {
             try database.runCommand(
                 "INSERT INTO active_timer(id,entry_id,checkpoint_at) VALUES (1,?,?)",
                 bindings: [key(timer.entryID), .integer(timer.checkpointAt)], expectedChanges: 1)
+        }
+        if let pending = state.pendingSleepInterval {
+            try database.runCommand(
+                "INSERT INTO pending_sleep_intervals(id,task_id,sleep_at,wake_at) VALUES (?,?,?,?)",
+                bindings: [
+                    key(pending.id), key(pending.taskID), .integer(pending.sleepAt),
+                    pending.wakeAt.map(SQLValue.integer) ?? .null
+                ], expectedChanges: 1)
         }
     }
 }
@@ -296,12 +304,12 @@ struct CorrectionFixture {
         let unrelated = fixture.replacing(after, entries: after.entries + [fixture.row(110, 120)])
         #expect(try CorrectionMutation.undo(receipt, in: unrelated, now: 120).after == [whole])
         #expect(throws: CorrectionError.undoUnavailable) { try CorrectionMutation.undo(receipt, in: after, now: 99) }
-        let changed = fixture.replacing(after, entries: after.entries.filter { $0.id != shown.draft.entry.id })
+        let changed = fixture.replacing(after, entries: after.entries.filter { $0.id != shown.entry.id })
         #expect(throws: CorrectionError.undoUnavailable) { try CorrectionMutation.undo(receipt, in: changed, now: 100) }
         let modified = fixture.replacing(
             after,
             entries: after.entries.map { row in
-                row.id == shown.draft.entry.id ? fixture.row(21, 30, task: row.taskID, id: row.id) : row
+                row.id == shown.entry.id ? fixture.row(21, 30, task: row.taskID, id: row.id) : row
             })
         #expect(throws: CorrectionError.undoUnavailable) {
             try CorrectionMutation.undo(

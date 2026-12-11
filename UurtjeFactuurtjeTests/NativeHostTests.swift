@@ -59,7 +59,7 @@ final class NativeQuitWriteProbe: @unchecked Sendable {
             #expect(prompts == 0)
             #expect(delivered.isEmpty)
             let enabled = LibrarySnapshot(
-                schemaVersion: 2, revision: baseline.revision + 1,
+                schemaVersion: 3, revision: baseline.revision + 1,
                 projects: baseline.projects,
                 tasks: [TaskRecord(id: id, projectID: projectID, name: "Task", budgetMinutes: 100)],
                 entries: [], activeTimer: nil, pendingSleepInterval: nil)

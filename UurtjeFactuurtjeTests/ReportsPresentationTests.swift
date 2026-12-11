@@ -303,7 +303,7 @@ extension ReportsPresentationTests {
         let sibling = UUID()
         func snapshot(_ limit: Int64, _ first: Int64, _ second: Int64) -> LibrarySnapshot {
             LibrarySnapshot(
-                schemaVersion: 2, revision: 0,
+                schemaVersion: 3, revision: 0,
                 projects: [Project(id: projectID, name: "Client", hourlyRate: 60, currencyCode: "EUR")],
                 tasks: [
                     TaskRecord(id: root, projectID: projectID, name: "Root", budgetMinutes: limit),
@@ -579,7 +579,8 @@ extension ReportsPresentationTests {
                 startMinuteOfDay: 73,
                 endMinuteOfDay: 78,
                 style: weekBlock.style,
-                isEditable: false
+                isEditable: false,
+                comment: ""
             )
             #expect(runningBlock.timeRangeText(calendar: utc, locale: locale) == "01:13 - running")
 

@@ -84,7 +84,8 @@ public enum SleepPlanner {
             correction = try CorrectionPlanner.preview(
                 .add(
                     id: entry.id, taskID: entry.taskID,
-                    startAt: entry.startAt, endAt: endAt), in: withoutInterruption(state, entryID: entry.id))
+                    startAt: entry.startAt, endAt: endAt), comment: entry.comment,
+                in: withoutInterruption(state, entryID: entry.id))
         } else {
             correction = nil
         }
@@ -141,7 +142,8 @@ struct TimeReviewMutation: Sendable {
             case .edit(let id, let task, let start, let draftEnd):
                 guard task == shown.pending.taskID,
                     shown.correction.source == TimeEntry(
-                        id: id, taskID: task, startAt: start, endAt: shown.pending.sleepAt)
+                        id: id, taskID: task, startAt: start, endAt: shown.pending.sleepAt,
+                        comment: shown.correction.comment)
                 else { throw SleepError.staleReview }
                 end = draftEnd
             }
@@ -160,7 +162,8 @@ struct TimeReviewMutation: Sendable {
                 var owners = closed.originalProjectByTask
                 owners[running.taskID] = shown.path.projectID
                 let continued = TimeEntry(
-                    id: running.id, taskID: running.taskID, startAt: merged.startAt, endAt: nil)
+                    id: running.id, taskID: running.taskID, startAt: merged.startAt, endAt: nil,
+                    comment: [merged.comment, running.comment].filter { !$0.isEmpty }.joined(separator: "\n"))
                 mutation = CorrectionMutation(
                     before: CorrectionPlanner.ordered(closed.before + [running]),
                     after: CorrectionPlanner.ordered(closed.after.filter { $0.id != merged.id } + [continued]),
@@ -302,9 +305,13 @@ struct TimeReviewMutation: Sendable {
         for row in entries.before where row.endAt == nil {
             if let updated = openAfterByID[row.id] {
                 try database.runCommand(
-                    "UPDATE time_entries SET start_at=? WHERE id=? AND task_id=? AND start_at=? AND end_at IS NULL",
+                    """
+                    UPDATE time_entries SET start_at=?, comment=?
+                    WHERE id=? AND task_id=? AND start_at=? AND end_at IS NULL
+                    """,
                     bindings: [
-                        .integer(updated.startAt), key(row.id), key(row.taskID), .integer(row.startAt)
+                        .integer(updated.startAt), .text(updated.comment), key(row.id), key(row.taskID),
+                        .integer(row.startAt)
                     ], expectedChanges: 1)
             } else {
                 try database.runCommand(
@@ -335,8 +342,9 @@ struct TimeReviewMutation: Sendable {
         let openBeforeIDs = Set(entries.before.filter { $0.endAt == nil }.map(\.id))
         for row in entries.after where row.endAt == nil && !openBeforeIDs.contains(row.id) {
             try database.runCommand(
-                "INSERT INTO time_entries(id,task_id,start_at,end_at) VALUES (?,?,?,NULL)",
-                bindings: [key(row.id), key(row.taskID), .integer(row.startAt)], expectedChanges: 1)
+                "INSERT INTO time_entries(id,task_id,start_at,end_at,comment) VALUES (?,?,?,NULL,?)",
+                bindings: [key(row.id), key(row.taskID), .integer(row.startAt), .text(row.comment)],
+                expectedChanges: 1)
         }
         if let active = restoreActive {
             try database.runCommand(

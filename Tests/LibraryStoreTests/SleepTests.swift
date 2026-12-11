@@ -11,7 +11,7 @@ private struct SleepFixture: Sendable {
         renamed: Bool = false
     ) -> LibrarySnapshot {
         LibrarySnapshot(
-            schemaVersion: 2, revision: 0,
+            schemaVersion: 3, revision: 0,
             projects: [
                 Project(id: project, name: "Client", hourlyRate: 1, currencyCode: "EUR", isArchived: archived),
                 Project(id: otherProject, name: "Other", hourlyRate: 2, currencyCode: "USD")
@@ -92,7 +92,7 @@ private struct SleepFixture: Sendable {
         let state = fixture.state(pending: known)
         let unknownState = fixture.state(pending: unknown)
         let included = try SleepPlanner.include(known, endAt: nil, in: state)
-        #expect(included.correction.draft.entry.startAt == 20 && included.correction.draft.entry.endAt == 30)
+        #expect(included.correction.entry.startAt == 20 && included.correction.entry.endAt == 30)
         #expect(throws: SleepError.invalidEnd) { try SleepPlanner.include(known, endAt: 31, in: state) }
         #expect(throws: SleepError.missingEnd) { try SleepPlanner.include(unknown, endAt: nil, in: unknownState) }
         for end: Int64 in [39, 40] {
@@ -129,7 +129,7 @@ private struct SleepFixture: Sendable {
         #expect(shown.correction.adjustments.count == 3)
         let planned = try TimeReviewMutation.plan(.include(shown), receipt: nil, in: state, now: 100)
         let result = fixture.applying(planned.mutation, to: state)
-        #expect(result.entries.contains(shown.correction.draft.entry))
+        #expect(result.entries.contains(shown.correction.entry))
         #expect(result.entries.contains(fixture.row(0, 20, id: rows[0].id)))
         #expect(result.entries.contains(fixture.row(80, 100, id: rows[2].id)))
         #expect(!result.entries.contains(where: { $0.id == rows[1].id }))

@@ -233,7 +233,7 @@ private let schema: [(String, String, String)] = [
     ),
     (
         "table", "time_entries",
-        "CREATE TABLE time_entries (id TEXT NOT NULL PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE RESTRICT, start_at INTEGER NOT NULL, end_at INTEGER, CHECK (end_at IS NULL OR end_at > start_at))"
+        "CREATE TABLE time_entries (id TEXT NOT NULL PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE RESTRICT, start_at INTEGER NOT NULL, end_at INTEGER, comment TEXT NOT NULL DEFAULT '', CHECK (end_at IS NULL OR end_at > start_at))"
     ),
     (
         "table", "active_timer",
@@ -268,7 +268,13 @@ private let schema: [(String, String, String)] = [
 
 // swiftlint:enable line_length
 
-private let schemaV1: [(String, String, String)] = schema.map { type, name, sql in
+private let commentColumn = "comment TEXT NOT NULL DEFAULT ''"
+
+private let schemaV2: [(String, String, String)] = schema.map { type, name, sql in
+    (type, name, name == "time_entries" ? sql.replacingOccurrences(of: " \(commentColumn),", with: "") : sql)
+}
+
+private let schemaV1: [(String, String, String)] = schemaV2.map { type, name, sql in
     (
         type, name,
         name == "tasks"
@@ -322,7 +328,7 @@ private func decodeSnapshot(_ database: SQLConnection) throws -> LibrarySnapshot
         try (integer($0, 0), integer($0, 1), integer($0, 2))
     }
     guard meta.count == 1, meta[0].0 == 1 else { throw StorageError.invalidStorage("metadata singleton") }
-    guard meta[0].1 == 2 else { throw StorageError.unsupportedSchema(meta[0].1) }
+    guard meta[0].1 == 3 else { throw StorageError.unsupportedSchema(meta[0].1) }
     let projects = try database.rows(
         "SELECT id, name, hourly_rate, currency_code, is_archived FROM projects ORDER BY id"
     ) { statement in
@@ -343,10 +349,12 @@ private func decodeSnapshot(_ database: SQLConnection) throws -> LibrarySnapshot
             id: uuid(statement, 0), projectID: uuid(statement, 1), parentTaskID: optionalUUID(statement, 2),
             name: text(statement, 3), budgetMinutes: optionalInteger(statement, 4), lastWarnedThreshold: warning)
     }
-    let entries = try database.rows("SELECT id, task_id, start_at, end_at FROM time_entries ORDER BY id") { statement in
+    let entries = try database.rows(
+        "SELECT id, task_id, start_at, end_at, comment FROM time_entries ORDER BY id"
+    ) { statement in
         try TimeEntry(
             id: uuid(statement, 0), taskID: uuid(statement, 1), startAt: integer(statement, 2),
-            endAt: optionalInteger(statement, 3))
+            endAt: optionalInteger(statement, 3), comment: text(statement, 4))
     }
     let timers = try database.rows("SELECT id, entry_id, checkpoint_at FROM active_timer") { statement in
         try (integer(statement, 0), ActiveTimer(entryID: uuid(statement, 1), checkpointAt: integer(statement, 2)))
@@ -368,6 +376,20 @@ private func decodeSnapshot(_ database: SQLConnection) throws -> LibrarySnapshot
     return snapshot
 }
 
+// Called only inside the initializer's transaction, after exact older-shape/integrity checks.
+private func addEntryComments(_ database: SQLConnection) throws {
+    try database.exec("ALTER TABLE time_entries ADD COLUMN \(commentColumn)")
+    try database.exec("UPDATE library_metadata SET schema_version=3 WHERE id=1")
+    guard database.changes == 1 else { throw StorageError.invalidStorage("metadata singleton") }
+}
+
+private func migrateV2(_ database: SQLConnection) throws {
+    try addEntryComments(database)
+    try checkSchema(database)
+    try checkIntegrity(database)
+    _ = try load(database)
+}
+
 private func migrateV1(_ database: SQLConnection) throws {
     // Called only inside the initializer's transaction, after exact v1 shape/integrity checks.
     // Inspect every stored budget before any ALTER/UPDATE: numeric affinity would otherwise let the
@@ -386,8 +408,7 @@ private func migrateV1(_ database: SQLConnection) throws {
             ELSE budget_minutes / 60 + CASE WHEN budget_minutes % 60 > 0 THEN 1 ELSE 0 END
         END
         """)
-    try database.exec("UPDATE library_metadata SET schema_version=2 WHERE id=1")
-    guard database.changes == 1 else { throw StorageError.invalidStorage("metadata singleton") }
+    try addEntryComments(database)
     // Recovery now has exactly one durable issue; existing single-row data needs no value rewrite.
     try database.exec("DROP INDEX one_unknown_wake")
     try database.exec("CREATE UNIQUE INDEX one_unknown_wake ON pending_sleep_intervals((1))")
@@ -440,6 +461,10 @@ actor Storage {
                 try checkIntegrity(database)
                 try migrateV1(database)
             case 2:
+                try checkSchema(database, expectedSchema: schemaV2)
+                try checkIntegrity(database)
+                try migrateV2(database)
+            case 3:
                 try checkSchema(database)
                 try checkIntegrity(database)
                 _ = try load(database)
@@ -477,7 +502,7 @@ actor Storage {
             try database.exec("BEGIN IMMEDIATE")
             do {
                 for (_, _, statement) in schema { try database.exec(statement) }
-                try database.exec("INSERT INTO library_metadata (id, schema_version, revision) VALUES (1, 2, 0)")
+                try database.exec("INSERT INTO library_metadata (id, schema_version, revision) VALUES (1, 3, 0)")
                 try database.exec("COMMIT")
             } catch {
                 try? database.exec("ROLLBACK")

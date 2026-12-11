@@ -12,7 +12,7 @@ import Testing
         pending: PendingSleepInterval? = nil
     ) -> LibrarySnapshot {
         LibrarySnapshot(
-            schemaVersion: 2, revision: 0,
+            schemaVersion: 3, revision: 0,
             projects: [Project(id: budgetProjectID, name: "Client", hourlyRate: 1, currencyCode: "EUR")],
             tasks: tasks, entries: entries, activeTimer: timer, pendingSleepInterval: pending)
     }

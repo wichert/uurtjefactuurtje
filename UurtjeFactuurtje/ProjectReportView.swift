@@ -73,48 +73,54 @@ import SwiftUI
                 Text(ReportFormatting.date(row.startAt, calendar: reports.calendar, locale: locale))
                     .monospacedDigit()
             }
-            .width(min: 100, ideal: 120, max: 160)
+            .width(min: 85, ideal: 85, max: 95)
 
-            TableColumn("Start Time") { row in
+            TableColumn("Start") { row in
                 Text(ReportFormatting.timeOfDay(row.startAt, calendar: reports.calendar, locale: locale))
                     .monospacedDigit()
             }
-            .width(min: 75, ideal: 88, max: 110)
+            .width(44)
 
-            TableColumn("End Time") { row in
+            TableColumn("End") { row in
                 Text(ReportFormatting.timeOfDay(row.endAt, calendar: reports.calendar, locale: locale))
                     .monospacedDigit()
             }
-            .width(min: 75, ideal: 88, max: 110)
+            .width(44)
 
             TableColumn("Project") { row in
                 Text(row.projectName)
                     .lineLimit(1)
             }
-            .width(min: 110, ideal: 160)
+            .width(min: 80, ideal: 90)
 
             TableColumn("Task") { row in
                 Text(row.taskName)
                     .lineLimit(1)
             }
-            .width(min: 150, ideal: 240)
+            .width(min: 80, ideal: 100)
+
+            TableColumn("Comment") { row in
+                Text(row.commentFirstLine)
+                    .lineLimit(1)
+                    .help(row.entry.comment)
+            }
+            .width(min: 100, ideal: 120)
 
             TableColumn("") { row in
                 if row.isEditable {
-                    HStack(spacing: 8) {
-                        Button("Edit…") {
-                            reports.editTimesheetRow(row)
-                        }
-                        .accessibilityLabel("Edit time entry for \(row.projectName), \(row.taskName)")
-                        Button("Delete…", role: .destructive) {
-                            reports.deleteTimesheetRow(row)
-                        }
-                        .accessibilityLabel("Delete time entry for \(row.projectName), \(row.taskName)")
+                    Menu {
+                        Button("Edit…") { reports.editTimesheetRow(row) }
+                        Button("Delete…", role: .destructive) { reports.deleteTimesheetRow(row) }
+                    } label: {
+                        Image(systemName: "ellipsis")
                     }
+                    .menuStyle(.button)
                     .buttonStyle(.borderless)
+                    .menuIndicator(.hidden)
+                    .accessibilityLabel("Actions for time entry for \(row.projectName), \(row.taskName)")
                 }
             }
-            .width(min: 110, ideal: 120, max: 140)
+            .width(36)
         }
         .contextMenu(forSelectionType: TimesheetRow.ID.self) { selected in
             if let id = selected.first, let row = reports.timesheetRows.first(where: { $0.id == id }) {

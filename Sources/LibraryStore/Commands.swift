@@ -243,7 +243,9 @@ extension Library {
             throw CommandError.missingRecord
         }
         let entries = before.entries.map {
-            $0.taskID == id ? TimeEntry(id: $0.id, taskID: targetID, startAt: $0.startAt, endAt: $0.endAt) : $0
+            $0.taskID == id
+                ? TimeEntry(id: $0.id, taskID: targetID, startAt: $0.startAt, endAt: $0.endAt, comment: $0.comment)
+                : $0
         }
         return (entries, movedEntryCount)
     }
