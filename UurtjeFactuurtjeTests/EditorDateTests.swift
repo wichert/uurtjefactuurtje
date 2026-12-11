@@ -39,15 +39,19 @@ import Testing
             snapshot: #require(track.workspace.snapshot), now: Date(), timeZone: zone)
     }
 
-    /// Picks a date the way the date picker does: the displayed time stays the same.
-    private func picking(_ year: Int, _ month: Int, _ day: Int, for value: LocalCorrectionTime) throws
-        -> LocalCorrectionTime {
+    /// The value of the date field for a date.
+    private func date(_ year: Int, _ month: Int, _ day: Int) throws -> Date {
+        try #require(
+            CorrectionForm.pickerCalendar.date(
+                from: DateComponents(year: year, month: month, day: day, hour: 12)))
+    }
+
+    /// Picks a time the way the time fields do: the date stays the same.
+    private func picking(_ hour: Int, _ minute: Int = 0, for value: LocalCorrectionTime) throws -> LocalCorrectionTime {
         let calendar = CorrectionForm.pickerCalendar
-        var components = calendar.dateComponents(
-            [.hour, .minute], from: CorrectionForm.pickerDate(for: value))
-        components.year = year
-        components.month = month
-        components.day = day
+        var components = calendar.dateComponents([.year, .month, .day], from: CorrectionForm.pickerDate(for: value))
+        components.hour = hour
+        components.minute = minute
         return CorrectionForm.applyingPickerDate(try #require(calendar.date(from: components)), to: value)
     }
 
@@ -79,7 +83,7 @@ import Testing
             let form = try CorrectionForm(
                 route: route, snapshot: #require(track.workspace.snapshot),
                 now: Date(timeIntervalSince1970: TimeInterval(at(2025, 6, 20, 15, in: utc))), timeZone: utc)
-            form.changeStart(to: try picking(2025, 6, 12, for: form.start))
+            form.changeDate(to: try date(2025, 6, 12))
             #expect(throws: (any Error).self) { try form.review(in: #require(track.workspace.snapshot)) }
             form.taskID = leaf
             try await save(form, track)
@@ -126,7 +130,7 @@ import Testing
             let start = try at(2025, 6, 10, 9, 0, 17, in: utc)
             let id = try await addEntry(track, leaf, start, start + 36)
             let form = try editForm(track, id, utc)
-            form.changeStart(to: try picking(2025, 5, 28, for: form.start))
+            form.changeDate(to: try date(2025, 5, 28))
             try await save(form, track)
 
             let moved = try entry(track, id)
@@ -138,30 +142,61 @@ import Testing
         }
     }
 
-    @Test func midnightCrossingFollowsTheStartUntilTheEndDateIsChosen() async throws {
+    @Test func midnightCrossingFollowsTheDateAndTheTimes() async throws {
         try await withTrack { track, _ in
             let utc = try zone("UTC")
             let leaf = try await task(track, project: try await project(track))
             let id = try await addEntry(
                 track, leaf, try at(2025, 6, 10, 23, in: utc), try at(2025, 6, 11, 1, in: utc))
             let form = try editForm(track, id, utc)
-            form.changeStart(to: try picking(2025, 6, 30, for: form.start))
+            #expect(form.endDayOffset == 1)
+            form.changeDate(to: try date(2025, 6, 30))
             #expect(try form.end.resolve(calendar: form.calendar) == at(2025, 7, 1, 1, in: utc))
-            // A change of time alone does not count as choosing the end date.
-            form.changeEnd(
-                to: CorrectionForm.applyingPickerDate(
-                    CorrectionForm.pickerDate(for: form.end).addingTimeInterval(1800), to: form.end))
-            form.changeStart(to: try picking(2025, 6, 5, for: form.start))
+            form.changeEnd(to: try picking(1, 30, for: form.end))
+            form.changeDate(to: try date(2025, 6, 5))
+            #expect(form.endDayOffset == 1)
             try await save(form, track)
             #expect(try entry(track, id).startAt == at(2025, 6, 5, 23, in: utc))
             #expect(try entry(track, id).endAt == at(2025, 6, 6, 1, 30, in: utc))
 
-            let chosen = try editForm(track, id, utc)
-            chosen.changeEnd(to: try picking(2025, 6, 9, for: chosen.end))
-            chosen.changeStart(to: try picking(2025, 6, 8, for: chosen.start))
-            try await save(chosen, track)
-            #expect(try entry(track, id).startAt == at(2025, 6, 8, 23, in: utc))
-            #expect(try entry(track, id).endAt == at(2025, 6, 9, 1, 30, in: utc))
+            // The end is on the start date unless its time is earlier than the start time.
+            let times = try editForm(track, id, utc)
+            times.changeEnd(to: try picking(23, 45, for: times.end))
+            #expect(times.endDayOffset == 0)
+            times.changeEnd(to: try picking(0, for: times.end))
+            #expect(times.endDayOffset == 1)
+            times.changeEnd(to: try picking(21, for: times.end))
+            #expect(times.endDayOffset == 1)
+            times.changeStart(to: try picking(20, for: times.start))
+            #expect(times.endDayOffset == 0)
+            times.changeEnd(to: try picking(20, for: times.end))
+            #expect(times.endDayOffset == 0)
+            #expect(throws: (any Error).self) { try times.review(in: #require(track.workspace.snapshot)) }
+            times.changeEnd(to: try picking(21, for: times.end))
+            try await save(times, track)
+            #expect(try entry(track, id).startAt == at(2025, 6, 5, 20, in: utc))
+            #expect(try entry(track, id).endAt == at(2025, 6, 5, 21, in: utc))
+        }
+    }
+
+    @Test func entriesLongerThanADayKeepTheirLengthUntilTheEndTimeChanges() async throws {
+        try await withTrack { track, _ in
+            let utc = try zone("UTC")
+            let leaf = try await task(track, project: try await project(track))
+            let id = try await addEntry(
+                track, leaf, try at(2025, 6, 10, 9, in: utc), try at(2025, 6, 12, 10, in: utc))
+            let form = try editForm(track, id, utc)
+            form.changeDate(to: try date(2025, 6, 9))
+            form.changeStart(to: try picking(9, 30, for: form.start))
+            #expect(form.endDayOffset == 2)
+            form.changeStart(to: try picking(11, for: form.start))
+            #expect(form.endDayOffset == 3)
+            form.changeStart(to: try picking(9, for: form.start))
+            #expect(form.endDayOffset == 2)
+            form.changeEnd(to: try picking(17, for: form.end))
+            try await save(form, track)
+            #expect(try entry(track, id).startAt == at(2025, 6, 9, 9, in: utc))
+            #expect(try entry(track, id).endAt == at(2025, 6, 9, 17, in: utc))
         }
     }
 
@@ -175,7 +210,7 @@ import Testing
 
             // 02:30 does not exist on 30 March 2025.
             let gap = try editForm(track, id, amsterdam)
-            gap.changeStart(to: try picking(2025, 3, 30, for: gap.start))
+            gap.changeDate(to: try date(2025, 3, 30))
             #expect(CorrectionClock.resolve(gap.start.components, calendar: gap.calendar) == .nonexistent)
             #expect(throws: CorrectionError.invalidInterval) {
                 try gap.review(in: #require(track.workspace.snapshot))
@@ -183,7 +218,7 @@ import Testing
 
             // 02:30 occurs twice on 26 October 2025.
             let repeated = try editForm(track, id, amsterdam)
-            repeated.changeStart(to: try picking(2025, 10, 26, for: repeated.start))
+            repeated.changeDate(to: try date(2025, 10, 26))
             #expect(throws: CorrectionError.invalidInterval) {
                 try repeated.review(in: #require(track.workspace.snapshot))
             }
@@ -204,7 +239,7 @@ import Testing
 
             // Moving away from the repeated hour needs no choice anymore.
             let back = try editForm(track, id, amsterdam)
-            back.changeStart(to: try picking(2025, 10, 20, for: back.start))
+            back.changeDate(to: try date(2025, 10, 20))
             try await save(back, track)
             #expect(try entry(track, id).startAt == start)
             #expect(try entry(track, id).endAt == end)
@@ -224,7 +259,7 @@ import Testing
                 track, leaf, try at(2025, 6, 13, 10, in: utc), try at(2025, 6, 13, 12, in: utc))
 
             let future = try editForm(track, id, utc)
-            future.changeStart(to: try picking(2025, 6, 21, for: future.start))
+            future.changeDate(to: try date(2025, 6, 21))
             let before = try #require(track.workspace.snapshot)
             try future.review(in: before)
             let preview = try #require(future.preview)
@@ -233,13 +268,9 @@ import Testing
             }
             #expect(track.workspace.snapshot?.entries == before.entries)
 
-            let reversed = try editForm(track, id, utc)
-            reversed.changeEnd(to: try picking(2025, 6, 12, for: reversed.end))
-            #expect(throws: (any Error).self) { try reversed.review(in: before) }
-
             // Moved onto 12 June, 10:00–12:00 takes priority over 09:00–11:00.
             let overlapping = try editForm(track, id, utc)
-            overlapping.changeStart(to: try picking(2025, 6, 12, for: overlapping.start))
+            overlapping.changeDate(to: try date(2025, 6, 12))
             try await save(overlapping, track)
             #expect(try entry(track, id).startAt == at(2025, 6, 12, 10, in: utc))
             #expect(try entry(track, other).endAt == at(2025, 6, 12, 10, in: utc))

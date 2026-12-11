@@ -12,7 +12,6 @@ import Observation
     private(set) var preview: CorrectionPreview?
     private(set) var deletion: DeletionPreview?
     private(set) var confirmationIsStale = false
-    @ObservationIgnored private var endDateChosen = false
     var calendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
@@ -116,29 +115,59 @@ import Observation
         return LocalCorrectionTime(components: changed)
     }
 
-    private static func days(from old: LocalCorrectionTime, to new: LocalCorrectionTime) -> Int {
+    private static func days(from first: Date, to last: Date) -> Int {
         let calendar = pickerCalendar
         return calendar.dateComponents(
-            [.day], from: calendar.startOfDay(for: pickerDate(for: old)),
-            to: calendar.startOfDay(for: pickerDate(for: new))
+            [.day], from: calendar.startOfDay(for: first), to: calendar.startOfDay(for: last)
         ).day ?? 0
     }
 
-    /// Moving the start to another day takes the end along, which keeps the local times and any
-    /// midnight crossing, until the user has chosen a date for the end.
-    func changeStart(to value: LocalCorrectionTime) {
-        let days = Self.days(from: start, to: value)
-        start = value
-        guard days != 0, !endDateChosen,
-            let moved = Self.pickerCalendar.date(byAdding: .day, value: days, to: Self.pickerDate(for: end))
-        else { return }
-        end = Self.applyingPickerDate(moved, to: end)
+    private static func moving(_ value: LocalCorrectionTime, days: Int) -> LocalCorrectionTime {
+        guard let date = pickerCalendar.date(byAdding: .day, value: days, to: pickerDate(for: value))
+        else { return value }
+        return applyingPickerDate(date, to: value)
     }
 
-    func changeEnd(to value: LocalCorrectionTime) {
-        if Self.days(from: end, to: value) != 0 { endDateChosen = true }
-        end = value
+    /// How many days after the start date the entry ends.
+    var endDayOffset: Int { Self.days(from: Self.pickerDate(for: start), to: Self.pickerDate(for: end)) }
+
+    /// The shown end time is earlier than the start time, so it must be on a later day.
+    private var endTimePrecedesStartTime: Bool {
+        func time(_ value: LocalCorrectionTime) -> TimeInterval {
+            let date = Self.pickerDate(for: value)
+            return date.timeIntervalSince(Self.pickerCalendar.startOfDay(for: date))
+        }
+        return time(end) < time(start)
     }
+
+    /// Moves the whole entry to another date, which keeps its local times and any midnight crossing.
+    func changeDate(to date: Date) {
+        let days = Self.days(from: Self.pickerDate(for: start), to: date)
+        guard days != 0 else { return }
+        start = Self.moving(start, days: days)
+        end = Self.moving(end, days: days)
+    }
+
+    /// Changes the start time. An entry longer than a day keeps its extra days.
+    func changeStart(to value: LocalCorrectionTime) {
+        let fullDays = max(0, endDayOffset - (endTimePrecedesStartTime ? 1 : 0))
+        let timeChanged = Self.pickerDate(for: value) != Self.pickerDate(for: start)
+        start = value
+        if timeChanged { placeEnd(fullDays: fullDays) }
+    }
+
+    /// Changes the end time: on the start date, or the day after if it is earlier than the start time.
+    func changeEnd(to value: LocalCorrectionTime) {
+        let timeChanged = Self.pickerDate(for: value) != Self.pickerDate(for: end)
+        end = value
+        if timeChanged { placeEnd(fullDays: 0) }
+    }
+
+    private func placeEnd(fullDays: Int) {
+        let wanted = fullDays + (endTimePrecedesStartTime ? 1 : 0)
+        end = Self.moving(end, days: wanted - endDayOffset)
+    }
+
     func duration() throws -> Int64 {
         try EntryInterval(
             startAt: start.resolve(calendar: calendar),

@@ -165,7 +165,7 @@ struct SimpleTimeField: View {
             DatePicker(
                 title,
                 selection: selection,
-                displayedComponents: [.date, .hourAndMinute]
+                displayedComponents: [.hourAndMinute]
             )
             .datePickerStyle(.field)
             .environment(\.calendar, CorrectionForm.pickerCalendar)
@@ -272,14 +272,29 @@ struct CorrectionSheet: View {
                         }
                     }
                 }
+                DatePicker(
+                    "Date",
+                    selection: Binding(
+                        get: { CorrectionForm.pickerDate(for: form.start) },
+                        set: { form.changeDate(to: $0) }),
+                    displayedComponents: [.date]
+                )
+                .datePickerStyle(.field)
+                .environment(\.calendar, CorrectionForm.pickerCalendar)
+                .environment(\.timeZone, CorrectionForm.pickerCalendar.timeZone)
                 SimpleTimeField(
-                    title: "Start",
+                    title: "Start time",
                     value: Binding(get: { form.start }, set: { form.changeStart(to: $0) }),
                     calendar: form.calendar)
                 SimpleTimeField(
-                    title: "End",
+                    title: "End time",
                     value: Binding(get: { form.end }, set: { form.changeEnd(to: $0) }),
                     calendar: form.calendar)
+                if form.endDayOffset != 0 {
+                    Text(form.endDayOffset == 1 ? "Ends the next day" : "Ends \(form.endDayOffset) days later")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
             if let deletion = form.deletion {
                 SimpleDeletionSummary(deletion: deletion, calendar: form.calendar)
