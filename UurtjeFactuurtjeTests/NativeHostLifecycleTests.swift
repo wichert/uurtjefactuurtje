@@ -132,12 +132,15 @@ import UserNotifications
 
             let resolved = try SleepPlanner.interruption(endAt: nil, in: saved)
             await controller.submit(.resolveInterruption(resolved))?.value
+            // The next review opens once the workspace queue is idle, after the submit task returns.
+            await host.drain()
             let pending = try #require(track.workspace.snapshot?.pendingSleepInterval)
             #expect(pending == saved.pendingSleepInterval && track.workspace.snapshot?.activeTimer == nil)
             let nextController = try #require(host.recoveryController)
             #expect(nextController !== controller)
             let skipped = try SleepPlanner.skip(pending, in: try #require(track.workspace.snapshot))
             await nextController.submit(.skip(skipped))?.value
+            await host.drain()
             #expect(!host.recoveryPresented && host.acceptingMutations)
         }
     }
@@ -284,15 +287,14 @@ import UserNotifications
             #expect(track.workspace.snapshot?.pendingSleepInterval == nil)
             #expect(!host.recoveryPresented)
             let resolved = try #require(track.workspace.snapshot)
-            let active = try #require(resolved.activeTimer)
             if action == "Track" {
+                let active = try #require(resolved.activeTimer)
                 #expect(resolved.entries == [TimeEntry(id: active.entryID, taskID: leaf, startAt: 100, endAt: nil)])
             } else {
-                let closed = try #require(resolved.entries.first { $0.endAt != nil })
-                #expect(resolved.entries.sorted { $0.startAt < $1.startAt } == [
-                    TimeEntry(id: closed.id, taskID: leaf, startAt: 100, endAt: 110),
-                    TimeEntry(id: active.entryID, taskID: leaf, startAt: 170, endAt: nil)
-                ])
+                // Discarding the absence stops the timer that wake restarted, so a new task can be picked.
+                #expect(resolved.activeTimer == nil)
+                let closed = try #require(resolved.entries.first)
+                #expect(resolved.entries == [TimeEntry(id: closed.id, taskID: leaf, startAt: 100, endAt: 110)])
             }
         }
     }

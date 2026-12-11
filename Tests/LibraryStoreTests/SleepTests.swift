@@ -389,6 +389,49 @@ private struct SleepFixture: Sendable {
         await fixture.dispose()
     }
 
+    @Test @MainActor func discardingSleepStopsTheTimerWakeRestarted() async throws {
+        let fixture = try await TimerFixture.make()
+        let model = fixture.model
+        let started = try await model.enqueueTimer(.start(taskID: fixture.first)).value
+        let entryID = try #require(started.activeTimer?.entryID)
+        fixture.clock.set(110)
+        let generation = model.timerLifecycleGate.latchSleep()
+        await model.enqueueSleepObservation(generation: generation).value
+        await model.enqueueWakeObservation(generation: generation, observedAt: 400).value
+        let awake = try #require(model.snapshot)
+        #expect(awake.activeTimer != nil)
+        fixture.clock.set(405)
+        let shown = try SleepPlanner.skip(#require(awake.pendingSleepInterval), in: awake)
+        let skipped = try await model.enqueueTimeReview(.skip(shown)).value
+        #expect(skipped.pendingSleepInterval == nil && skipped.activeTimer == nil)
+        #expect(skipped.entries == [TimeEntry(id: entryID, taskID: fixture.first, startAt: 100, endAt: 110)])
+        #expect(model.timerStatus == .idle && !model.timerLifecycleGate.state().sleeping)
+        // The user picks another task right away.
+        _ = try await model.enqueueTimer(.start(taskID: fixture.second)).value
+        #expect(model.snapshot?.entries.first { $0.endAt == nil }?.taskID == fixture.second)
+        await fixture.dispose()
+    }
+
+    @Test @MainActor func undoingDiscardedSleepRestoresTheWakeTimer() async throws {
+        let fixture = try await TimerFixture.make()
+        let model = fixture.model
+        _ = try await model.enqueueTimer(.start(taskID: fixture.first)).value
+        fixture.clock.set(110)
+        let generation = model.timerLifecycleGate.latchSleep()
+        await model.enqueueSleepObservation(generation: generation).value
+        await model.enqueueWakeObservation(generation: generation, observedAt: 400).value
+        let awake = try #require(model.snapshot)
+        fixture.clock.set(405)
+        let shown = try SleepPlanner.skip(#require(awake.pendingSleepInterval), in: awake)
+        _ = try await model.enqueueTimeReview(.skip(shown)).value
+        #expect(model.canUndoTimeReview)
+        let restored = try await model.enqueueTimeReview(.undo).value
+        #expect(restored.pendingSleepInterval == awake.pendingSleepInterval)
+        #expect(restored.activeTimer == awake.activeTimer)
+        #expect(restored.entries.sorted { $0.startAt < $1.startAt } == awake.entries.sorted { $0.startAt < $1.startAt })
+        await fixture.dispose()
+    }
+
     @Test @MainActor func receiptTimeBoundaryWakeSwitchRepeatedSleepAndReopen() async throws {
         let fixture = try await TimerFixture.make()
         let model = fixture.model

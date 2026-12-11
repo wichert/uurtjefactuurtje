@@ -174,9 +174,21 @@ struct TimeReviewMutation: Sendable {
             guard let fresh = try? SleepPlanner.skip(shown.pending, in: state),
                 fresh == shown
             else { throw SleepError.staleReview }
-            mutation = CorrectionMutation(before: [], after: [], originalProjectByTask: [:])
+            // Discarding the absence usually means switching work, so the timer that wake restarted on the
+            // same task is dropped rather than left running; undo restores it.
+            if let running = state.activeTimer,
+                let resumed = state.entries.first(where: {
+                    $0.id == running.entryID && $0.endAt == nil && $0.taskID == shown.pending.taskID
+                        && shown.pending.wakeAt == $0.startAt
+                }) {
+                mutation = CorrectionMutation(
+                    before: [resumed], after: [], originalProjectByTask: [resumed.taskID: shown.path.projectID])
+                active = running
+            } else {
+                mutation = CorrectionMutation(before: [], after: [], originalProjectByTask: [:])
+                active = nil
+            }
             pending = shown.pending
-            active = nil
         case .resolveInterruption(let shown):
             guard state.activeTimer == shown.active, state.entries.contains(shown.entry), shown.entry.endAt == nil,
                 shown.active.entryID == shown.entry.id,

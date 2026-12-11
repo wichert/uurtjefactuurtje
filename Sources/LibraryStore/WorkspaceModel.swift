@@ -920,6 +920,10 @@ extension WorkspaceModel {
                     self.ownedTimerEntryID = nil
                     self.timerPaused = false
                 }
+                if case .skip = command, committed.value?.active != nil {
+                    self.ownedTimerEntryID = nil
+                    self.timerPaused = false
+                }
                 self.sleepContinuation = nil
                 self.timeReviewReceipt = committed.value
                 self.acknowledgeReview(generation: sample.generation, in: committed.snapshot)
