@@ -526,8 +526,8 @@ extension ReportsPresentationTests {
             _ = try await workspace.enqueueCorrection(.apply(preview2)).value
 
             reports.refresh(now: 5_000, calendar: calendar("UTC"))
-            #expect(reports.timesheetRows.map(\.id) == [firstID, secondID])
-            #expect(reports.timesheetRows.first?.taskName == "Parent / Child")
+            #expect(reports.timesheetRows.map(\.id) == [secondID, firstID])
+            #expect(reports.timesheetRows.last?.taskName == "Parent / Child")
 
             // Filtering by parent task includes descendant child task entries
             reports.selectTaskFilter(parentTask)
@@ -782,39 +782,14 @@ extension ReportsPresentationTests {
 
     @Test func mouseDragInTheSummaryAddsTimeButAClickDoesNot() async throws {
         try await withReports { workspace, track, reports in
-            let project = try await addProject(workspace, "Alpha")
-            let task = try await addTask(workspace, projectID: project, name: "Design")
+            _ = try await addWednesdayEntry(workspace, reports)
             let cal = calendar("UTC")
-            // Wednesday 2024-01-03, 10:00 to 12:00
-            let preview = try CorrectionPlanner.preview(
-                .add(id: UUID(), taskID: task, startAt: 1_704_276_000, endAt: 1_704_283_200),
-                in: #require(workspace.snapshot))
-            _ = try await workspace.enqueueCorrection(.apply(preview)).value
-            reports.weekAnchor = 1_704_067_200
-            reports.refresh(now: 1_704_067_200, calendar: cal)
-
             let size = NSSize(width: 900, height: 600)
-            let window = NSWindow(
-                contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled],
-                backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            let view = FirstMouseHostingView(
-                rootView: WeeklyReportView(reports: reports, locale: Locale(identifier: "nl")))
-            view.sizingOptions = []
-            window.contentView = view
-            window.setContentSize(size)
-            window.orderFront(nil)
+            let window = try await showWindow(
+                WeeklyReportView(reports: reports, locale: Locale(identifier: "nl")), size: size)
             defer { window.close() }
-            view.layoutSubtreeIfNeeded()
-            try await Task.sleep(for: .milliseconds(300))
-
-            let number = window.windowNumber
             @MainActor func send(_ type: NSEvent.EventType, _ point: NSPoint) async throws {
-                let event = NSEvent.mouseEvent(
-                    with: type, location: point, modifierFlags: [],
-                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: number, context: nil,
-                    eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)
-                NSApp.sendEvent(try #require(event))
+                NSApp.sendEvent(try mouseEvent(type, point, in: window))
                 try await Task.sleep(for: .milliseconds(50))
             }
             // The third day: an hour axis of 56 points and then seven equal columns.
@@ -846,6 +821,101 @@ extension ReportsPresentationTests {
             #expect(start > third.start && end < third.start + 17 * 3600)
             #expect(end - start >= 3600 && (end - start) % 900 == 0)
         }
+    }
+
+    @Test func doubleClickInTheSummaryEditsTheEntry() async throws {
+        try await withReports { workspace, track, reports in
+            let entry = try await addWednesdayEntry(workspace, reports)
+            let size = NSSize(width: 900, height: 600)
+            let window = try await showWindow(
+                WeeklyReportView(reports: reports, locale: Locale(identifier: "nl")), size: size)
+            defer { window.close() }
+            // The entry is in the third day.
+            let point = NSPoint(x: 56 + (size.width - 56) / 7 * 2.5, y: 350)
+            try await click(point, count: 1, in: window)
+            try await Task.sleep(for: .seconds(1))
+            #expect(track.sheet == nil)
+            try await click(point, count: 2, in: window)
+            #expect(editedEntry(track) == entry)
+        }
+    }
+
+    @Test func doubleClickInTheTimesheetEditsTheEntry() async throws {
+        try await withReports { workspace, track, reports in
+            let entry = try await addWednesdayEntry(workspace, reports)
+            let window = try await showWindow(
+                ProjectReportView(reports: reports, locale: Locale(identifier: "nl")),
+                size: NSSize(width: 900, height: 600))
+            defer { window.close() }
+            let table = try #require(tableView(in: window.contentView))
+            let row = table.convert(table.rect(ofRow: 0), to: nil)
+            let point = NSPoint(x: row.minX + 30, y: row.midY)
+            try await click(point, count: 1, in: window)
+            try await Task.sleep(for: .seconds(1))
+            #expect(track.sheet == nil)
+            try await click(point, count: 2, in: window)
+            #expect(editedEntry(track) == entry)
+        }
+    }
+
+    /// Adds an entry on Wednesday 2024-01-03, 10:00 to 12:00, and shows that week.
+    private func addWednesdayEntry(_ workspace: WorkspaceModel, _ reports: ReportsPresentation) async throws -> UUID {
+        let project = try await addProject(workspace, "Alpha")
+        let task = try await addTask(workspace, projectID: project, name: "Design")
+        let id = UUID()
+        let preview = try CorrectionPlanner.preview(
+            .add(id: id, taskID: task, startAt: 1_704_276_000, endAt: 1_704_283_200),
+            in: #require(workspace.snapshot))
+        _ = try await workspace.enqueueCorrection(.apply(preview)).value
+        reports.weekAnchor = 1_704_067_200
+        reports.refresh(now: 1_704_067_200, calendar: calendar("UTC"))
+        return id
+    }
+
+    private func editedEntry(_ track: TrackPresentation) -> UUID? {
+        guard case .correction(let route) = track.sheet, case .edit(let id) = route.mode else { return nil }
+        return id
+    }
+
+    private func showWindow(_ content: some View, size: NSSize) async throws -> NSWindow {
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled],
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let view = FirstMouseHostingView(rootView: content)
+        view.sizingOptions = []
+        window.contentView = view
+        window.setContentSize(size)
+        window.orderFront(nil)
+        view.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(300))
+        return window
+    }
+
+    private func mouseEvent(
+        _ type: NSEvent.EventType, _ point: NSPoint, clickCount: Int = 1, in window: NSWindow
+    ) throws -> NSEvent {
+        try #require(
+            NSEvent.mouseEvent(
+                with: type, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 0, clickCount: clickCount, pressure: type == .leftMouseUp ? 0 : 1))
+    }
+
+    private func click(_ point: NSPoint, count: Int, in window: NSWindow) async throws {
+        // Posted rather than sent: a table handles a mouse down until it gets the mouse up.
+        for number in 1...count {
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                NSApp.postEvent(try mouseEvent(type, point, clickCount: number, in: window), atStart: false)
+            }
+        }
+        try await Task.sleep(for: .milliseconds(300))
+    }
+
+    private func tableView(in view: NSView?) -> NSTableView? {
+        guard let view else { return nil }
+        if let table = view as? NSTableView { return table }
+        return view.subviews.lazy.compactMap { tableView(in: $0) }.first
     }
 }
 

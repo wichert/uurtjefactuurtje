@@ -411,6 +411,10 @@ private struct WeekBlockCardView: View {
         .onHover { hovering in
             isHovered = hovering
         }
+        .onTapGesture(count: 2) {
+            isHovered = false
+            onEdit()
+        }
         .contextMenu {
             Button("Edit…", action: {
                 isHovered = false
