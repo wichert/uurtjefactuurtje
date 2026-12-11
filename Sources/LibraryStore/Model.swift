@@ -51,12 +51,15 @@ public struct TimeEntry: Identifiable, Equatable, Sendable {
     public let taskID: UUID
     public let startAt: Int64
     public let endAt: Int64?
+    /// Free text from the user; empty when the entry has no comment.
+    public let comment: String
 
-    public init(id: UUID, taskID: UUID, startAt: Int64, endAt: Int64?) {
+    public init(id: UUID, taskID: UUID, startAt: Int64, endAt: Int64?, comment: String = "") {
         self.id = id
         self.taskID = taskID
         self.startAt = startAt
         self.endAt = endAt
+        self.comment = comment
     }
 }
 

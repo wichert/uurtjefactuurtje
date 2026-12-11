@@ -169,6 +169,7 @@ struct WeekTimeBlock: Identifiable, Equatable, Sendable {
     let endMinuteOfDay: Double
     let style: BlockVisualStyle
     let isEditable: Bool
+    let comment: String
 
     func timeRangeText(calendar: Calendar, locale: Locale) -> String {
         let start = ReportFormatting.timeOfDay(startAt, calendar: calendar, locale: locale)
@@ -191,6 +192,10 @@ struct TimesheetRow: Identifiable, Equatable, Sendable {
     let taskID: UUID
     let taskName: String
     let isEditable: Bool
+
+    var commentFirstLine: String {
+        entry.comment.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+    }
 }
 
 struct WeeklyReportDayHeader: Equatable, Sendable {
@@ -705,7 +710,8 @@ struct TaskFilterOption: Identifiable, Equatable, Sendable {
                     startMinuteOfDay: startMinute,
                     endMinuteOfDay: endMinute,
                     style: style,
-                    isEditable: entry.endAt != nil
+                    isEditable: entry.endAt != nil,
+                    comment: entry.comment
                 )
                 blocksForDay.append(block)
                 dayTotals[dayIndex] += duration

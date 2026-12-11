@@ -704,13 +704,13 @@ extension WorkspaceModelTests {
         let changed = try await correction.value
         let running = try await start.value
         #expect(changed.revision == before.revision + 1 && running.revision == changed.revision + 1)
-        #expect(running.entries.contains(shown.draft.entry) && running.activeTimer != nil)
+        #expect(running.entries.contains(shown.entry) && running.activeTimer != nil)
         let renamed = try await model.submit(
             .renameTask(id: fixture.first, name: "Renamed"), expectedRevision: running.revision)
         #expect(renamed.entries == running.entries)
         #expect(model.canUndoCorrection)
         let undone = try await model.enqueueCorrection(.undo).value
-        #expect(undone.activeTimer == running.activeTimer && !undone.entries.contains(shown.draft.entry))
+        #expect(undone.activeTimer == running.activeTimer && !undone.entries.contains(shown.entry))
         #expect(!model.canUndoCorrection)
         await fixture.dispose()
     }
@@ -790,7 +790,7 @@ extension WorkspaceModelTests {
         #expect(model.availability == .blocked && model.snapshot == before && !model.canUndoCorrection)
         await #expect(throws: LibraryAccessError.unavailable) { try await model.enqueueCorrection(.apply(shown)).value }
         try await model.open()
-        #expect(model.snapshot?.revision == before.revision + 1 && model.snapshot?.entries == [shown.draft.entry])
+        #expect(model.snapshot?.revision == before.revision + 1 && model.snapshot?.entries == [shown.entry])
         #expect(!model.canUndoCorrection)
         await fixture.dispose()
     }
@@ -822,7 +822,7 @@ extension WorkspaceModelTests {
         await #expect(throws: TimerError.reviewRequired) { try await second.value }
         #expect(model.timerLifecycleGate.state().generation == generation)
         #expect(model.timerLifecycleGate.state().sleeping && !model.canUndoCorrection)
-        #expect(model.snapshot?.entries == [one.draft.entry])
+        #expect(model.snapshot?.entries == [one.entry])
         await fixture.dispose()
     }
 
@@ -1121,7 +1121,7 @@ extension WorkspaceModelTests {
         let timer = ActiveTimer(entryID: entryID, checkpointAt: 110)
         let pending = PendingSleepInterval(id: pendingID, taskID: taskID, sleepAt: 101, wakeAt: 102)
         func snapshot(
-            schema: Int64 = 2, revision: Int64 = 1,
+            schema: Int64 = 3, revision: Int64 = 1,
             projects: [Project]? = nil, tasks: [TaskRecord]? = nil,
             entries: [TimeEntry]? = nil, active: ActiveTimer? = nil,
             stopped: Bool = false, intervals: PendingSleepInterval? = nil,

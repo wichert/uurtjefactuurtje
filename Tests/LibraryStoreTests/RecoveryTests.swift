@@ -587,7 +587,7 @@ extension RecoveryTests {
                     ? try Data(contentsOf: candidate) : nil
                 let recovered = try await Library.open(at: root)
                 let state = try await recovered.snapshot()
-                #expect(state.schemaVersion == 2 && state.revision == 7)
+                #expect(state.schemaVersion == 3 && state.revision == 7)
                 #expect(state.projects.map(\.id) == [project])
                 #expect(state.tasks.first?.id == task && state.tasks.first?.budgetMinutes == 1)
                 #expect(state.tasks.first?.lastWarnedThreshold == WarningThreshold.none)

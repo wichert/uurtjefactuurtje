@@ -82,7 +82,9 @@ func createMigratingTask(
             parentTaskID: request.parentID, name: "Generic") : nil
     let movedEntries = before.entries.map { entry in
         entry.taskID == request.parentID && migrate
-            ? TimeEntry(id: entry.id, taskID: generic!.id, startAt: entry.startAt, endAt: entry.endAt) : entry
+            ? TimeEntry(
+                id: entry.id, taskID: generic!.id, startAt: entry.startAt, endAt: entry.endAt,
+                comment: entry.comment) : entry
     }
     let movedPending = before.pendingSleepInterval.map { interval in
         interval.taskID == request.parentID && migrate
@@ -222,7 +224,7 @@ struct MigrationReceipt: Sendable {
                 $0.taskID == genericID
                     ? TimeEntry(
                         id: $0.id, taskID: parentID,
-                        startAt: $0.startAt, endAt: $0.endAt) : $0
+                        startAt: $0.startAt, endAt: $0.endAt, comment: $0.comment) : $0
             },
             activeTimer: snapshot.activeTimer,
             pendingSleepInterval: snapshot.pendingSleepInterval.map {

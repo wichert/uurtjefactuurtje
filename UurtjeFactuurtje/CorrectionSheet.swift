@@ -189,6 +189,63 @@ struct SimpleTimeField: View {
     }
 }
 
+/// A multi-line field: Return starts a new line, and Tab moves on as it does in the other fields.
+struct CommentField: View {
+    @Binding var text: String
+    @State private var host = WindowReference()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Comment")
+                .accessibilityHidden(true)
+            TextEditor(text: $text)
+                .font(.body)
+                .scrollContentBackground(.hidden)
+                .padding(4)
+                .frame(height: 76)
+                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 6).strokeBorder(.separator)
+                }
+                .onKeyPress(characters: ["\t", "\u{19}"]) { press in
+                    if press.modifiers.contains(.shift) {
+                        host.window?.selectPreviousKeyView(nil)
+                    } else {
+                        host.window?.selectNextKeyView(nil)
+                    }
+                    return .handled
+                }
+                .background(WindowReader(reference: host))
+                .accessibilityLabel("Comment")
+        }
+    }
+}
+
+private final class WindowReference {
+    weak var window: NSWindow?
+}
+
+/// Tells a SwiftUI view which window it is in.
+private struct WindowReader: NSViewRepresentable {
+    let reference: WindowReference
+
+    final class Probe: NSView {
+        var reference: WindowReference?
+        override func viewDidMoveToWindow() { reference?.window = window }
+    }
+
+    func makeNSView(context: Context) -> Probe {
+        let probe = Probe()
+        probe.reference = reference
+        return probe
+    }
+
+    func updateNSView(_ probe: Probe, context: Context) {
+        probe.reference = reference
+        reference.window = probe.window
+    }
+}
+
 struct SimpleDeletionSummary: View {
     let deletion: DeletionPreview
     let calendar: Calendar
@@ -295,6 +352,7 @@ struct CorrectionSheet: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+                CommentField(text: $form.comment)
             }
             if let deletion = form.deletion {
                 SimpleDeletionSummary(deletion: deletion, calendar: form.calendar)

@@ -8,6 +8,7 @@ import Observation
     var taskID: UUID? { didSet { invalidateConfirmation() } }
     var start: LocalCorrectionTime { didSet { invalidateConfirmation() } }
     var end: LocalCorrectionTime { didSet { invalidateConfirmation() } }
+    var comment: String { didSet { invalidateConfirmation() } }
     let timeZone: TimeZone
     private(set) var preview: CorrectionPreview?
     private(set) var deletion: DeletionPreview?
@@ -29,6 +30,7 @@ import Observation
             entryID = UUID()
             source = nil
             taskID = task
+            comment = ""
             start = route.times?.start ?? Self.fields(now.addingTimeInterval(-3600), calendar: calendar)
             end = route.times?.end ?? Self.fields(now, calendar: calendar)
         case .edit(let id), .delete(let id):
@@ -40,6 +42,7 @@ import Observation
             entryID = entry.id
             source = entry
             taskID = entry.taskID
+            comment = entry.comment
             start = Self.fields(
                 Date(timeIntervalSince1970: TimeInterval(entry.startAt)),
                 calendar: calendar, preservingPrecision: true)
@@ -183,7 +186,7 @@ import Observation
             source == nil
             ? .add(id: entryID, taskID: taskID, startAt: startAt, endAt: endAt)
             : .edit(id: entryID, taskID: taskID, startAt: startAt, endAt: endAt)
-        preview = try CorrectionPlanner.preview(draft, in: snapshot)
+        preview = try CorrectionPlanner.preview(draft, comment: comment, in: snapshot)
         deletion = nil
         confirmationIsStale = false
     }

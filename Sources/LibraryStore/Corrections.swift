@@ -94,10 +94,10 @@ public enum CorrectionDraft: Equatable, Sendable {
     case add(id: UUID, taskID: UUID, startAt: Int64, endAt: Int64)
     case edit(id: UUID, taskID: UUID, startAt: Int64, endAt: Int64)
 
-    var entry: TimeEntry {
+    func entry(comment: String) -> TimeEntry {
         switch self {
         case .add(let id, let taskID, let start, let end), .edit(let id, let taskID, let start, let end):
-            return TimeEntry(id: id, taskID: taskID, startAt: start, endAt: end)
+            return TimeEntry(id: id, taskID: taskID, startAt: start, endAt: end, comment: comment)
         }
     }
 }
@@ -121,12 +121,15 @@ public struct EntryAdjustment: Equatable, Sendable {
 
 public struct CorrectionPreview: Equatable, Sendable {
     public let draft: CorrectionDraft
+    public let comment: String
     public let source: TimeEntry?
     public let sourcePath: CorrectionPath?
     public let targetPath: CorrectionPath
     public let adjustments: [EntryAdjustment]
     public let runningConflict: TimeEntry?
     public let runningPath: CorrectionPath?
+
+    var entry: TimeEntry { draft.entry(comment: comment) }
 }
 
 public struct DeletionPreview: Equatable, Sendable {
@@ -178,9 +181,17 @@ public enum CorrectionPlanner {
         }
     }
 
-    public static func preview(_ draft: CorrectionDraft, in state: LibrarySnapshot) throws -> CorrectionPreview {
+    // SQLite text cannot hold NUL, and surrounding blank lines are never meaningful.
+    static func normalized(comment: String) -> String {
+        comment.replacingOccurrences(of: "\0", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Omitting `comment` keeps the edited entry's comment.
+    public static func preview(
+        _ draft: CorrectionDraft, comment: String? = nil, in state: LibrarySnapshot
+    ) throws -> CorrectionPreview {
         try SnapshotValidator.validate(state, now: nil)
-        let proposed = draft.entry
+        let proposed = draft.entry(comment: "")
         guard let end = proposed.endAt,
             let interval = try? EntryInterval(startAt: proposed.startAt, endAt: end)
         else {
@@ -223,7 +234,7 @@ public enum CorrectionPlanner {
                 retained.append(
                     TimeEntry(
                         id: entry.id, taskID: entry.taskID, startAt: entry.startAt,
-                        endAt: proposed.startAt))
+                        endAt: proposed.startAt, comment: entry.comment))
             }
             if oldEnd > end {
                 var id = entry.id
@@ -231,7 +242,9 @@ public enum CorrectionPlanner {
                     repeat { id = UUID() } while used.contains(id)
                     used.insert(id)
                 }
-                retained.append(TimeEntry(id: id, taskID: entry.taskID, startAt: end, endAt: oldEnd))
+                retained.append(
+                    TimeEntry(
+                        id: id, taskID: entry.taskID, startAt: end, endAt: oldEnd, comment: entry.comment))
             }
             let kind: AdjustmentKind =
                 retained.count == 2
@@ -242,7 +255,7 @@ public enum CorrectionPlanner {
             adjustments.append(EntryAdjustment(before: entry, retained: retained, kind: kind, path: owner))
         }
         return CorrectionPreview(
-            draft: draft, source: source,
+            draft: draft, comment: comment.map(normalized) ?? source?.comment ?? "", source: source,
             sourcePath: source.flatMap { path(for: $0.taskID, in: state) },
             targetPath: target, adjustments: adjustments, runningConflict: running,
             runningPath: running.flatMap { path(for: $0.taskID, in: state) })
@@ -280,7 +293,7 @@ struct CorrectionMutation: Sendable {
         let fresh: CorrectionPreview
         do {
             fresh = try CorrectionPlanner.preview(
-                shown.draft,
+                shown.draft, comment: shown.comment,
                 in: state)
         } catch { throw CorrectionError.stalePreview }
         guard fresh.adjustments.count == shown.adjustments.count else { throw CorrectionError.stalePreview }
@@ -291,22 +304,23 @@ struct CorrectionMutation: Sendable {
                     let id =
                         current.kind == .split && index == 1 && displayed.retained.count == 2
                         ? displayed.retained[1].id : row.id
-                    return TimeEntry(id: id, taskID: row.taskID, startAt: row.startAt, endAt: row.endAt)
+                    return TimeEntry(
+                        id: id, taskID: row.taskID, startAt: row.startAt, endAt: row.endAt, comment: row.comment)
                 }, kind: current.kind, path: current.path)
         }
         let evidence = CorrectionPreview(
-            draft: fresh.draft, source: fresh.source, sourcePath: fresh.sourcePath,
+            draft: fresh.draft, comment: fresh.comment, source: fresh.source, sourcePath: fresh.sourcePath,
             targetPath: fresh.targetPath, adjustments: normalized,
             runningConflict: fresh.runningConflict, runningPath: fresh.runningPath)
         guard evidence == shown else { throw CorrectionError.stalePreview }
         guard fresh.runningConflict == nil else { throw CorrectionError.runningConflict }
-        guard let end = shown.draft.entry.endAt, end <= now else { throw CorrectionError.futureEnd }
+        guard let end = shown.entry.endAt, end <= now else { throw CorrectionError.futureEnd }
         let before = CorrectionPlanner.ordered((shown.source.map { [$0] } ?? []) + shown.adjustments.map(\.before))
-        let after = CorrectionPlanner.ordered(shown.adjustments.flatMap(\.retained) + [shown.draft.entry])
+        let after = CorrectionPlanner.ordered(shown.adjustments.flatMap(\.retained) + [shown.entry])
         let existing = Set(state.entries.map(\.id))
         let splitIDs = shown.adjustments.filter { $0.kind == .split }.map { $0.retained[1].id }
         guard Set(after.map(\.id)).count == after.count, Set(splitIDs).count == splitIDs.count,
-            splitIDs.allSatisfy({ !existing.contains($0) && $0 != shown.draft.entry.id })
+            splitIDs.allSatisfy({ !existing.contains($0) && $0 != shown.entry.id })
         else {
             throw CorrectionError.stalePreview
         }
@@ -385,8 +399,8 @@ struct CorrectionMutation: Sendable {
         for row in after {
             guard let end = row.endAt else { throw CorrectionError.invalidInterval }
             try database.runCommand(
-                "INSERT INTO time_entries(id,task_id,start_at,end_at) VALUES (?,?,?,?)",
-                bindings: [key(row.id), key(row.taskID), .integer(row.startAt), .integer(end)],
+                "INSERT INTO time_entries(id,task_id,start_at,end_at,comment) VALUES (?,?,?,?,?)",
+                bindings: [key(row.id), key(row.taskID), .integer(row.startAt), .integer(end), .text(row.comment)],
                 expectedChanges: 1)
         }
     }

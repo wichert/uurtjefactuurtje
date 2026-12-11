@@ -19,7 +19,7 @@ private struct ReportFixture {
         pending: PendingSleepInterval? = nil
     ) -> LibrarySnapshot {
         LibrarySnapshot(
-            schemaVersion: 2, revision: 7, projects: [project()],
+            schemaVersion: 3, revision: 7, projects: [project()],
             tasks: [TaskRecord(id: leafID, projectID: projectID, name: "Leaf")],
             entries: entries, activeTimer: active, pendingSleepInterval: pending)
     }
@@ -289,7 +289,7 @@ private func reportInstant(_ text: String) -> Int64 {
             TimeEntry(id: UUID(), taskID: chain.last!, startAt: 100, endAt: 130)
         ]
         let state = LibrarySnapshot(
-            schemaVersion: 2, revision: 9, projects: [fixture.project()], tasks: tasks,
+            schemaVersion: 3, revision: 9, projects: [fixture.project()], tasks: tasks,
             entries: rows, activeTimer: nil, pendingSleepInterval: nil)
         let before = state
         let report = try ReportProjection.project(
@@ -315,7 +315,7 @@ private func reportInstant(_ text: String) -> Int64 {
         let archivedTask = TaskRecord(id: UUID(), projectID: archived.id, name: "Old")
         let midnight = reportInstant("2024-04-02T00:00:00Z")
         let state = LibrarySnapshot(
-            schemaVersion: 2, revision: 0, projects: [fixture.project(), archived],
+            schemaVersion: 3, revision: 0, projects: [fixture.project(), archived],
             tasks: [TaskRecord(id: fixture.leafID, projectID: fixture.projectID, name: "Leaf"), archivedTask],
             entries: [
                 fixture.row(midnight - 10, midnight + 20),
@@ -342,7 +342,7 @@ private func reportInstant(_ text: String) -> Int64 {
         let empty = try ReportProjection.week(in: fixture.state(), containing: midnight, calendar: reportCalendar())
         #expect(empty.days.count == 7 && empty.total == .zero && empty.projectTotals[fixture.projectID] == .zero)
         let noProjects = LibrarySnapshot(
-            schemaVersion: 2, revision: 0, projects: [], tasks: [], entries: [],
+            schemaVersion: 3, revision: 0, projects: [], tasks: [], entries: [],
             activeTimer: nil, pendingSleepInterval: nil)
         #expect(
             try ReportProjection.week(
@@ -364,7 +364,7 @@ private func reportInstant(_ text: String) -> Int64 {
         }
         for parent in [fixture.leafID, UUID()] {
             let invalid = LibrarySnapshot(
-                schemaVersion: 2, revision: 0, projects: [fixture.project()],
+                schemaVersion: 3, revision: 0, projects: [fixture.project()],
                 tasks: [
                     TaskRecord(id: fixture.leafID, projectID: fixture.projectID, parentTaskID: parent, name: "Invalid")
                 ],
@@ -437,7 +437,7 @@ private func reportInstant(_ text: String) -> Int64 {
         ]
         let tasks = projects.map { TaskRecord(id: UUID(), projectID: $0.id, name: "Task") }
         let state = LibrarySnapshot(
-            schemaVersion: 2, revision: 0, projects: projects, tasks: tasks,
+            schemaVersion: 3, revision: 0, projects: projects, tasks: tasks,
             entries: tasks.enumerated().map { index, task in
                 TimeEntry(id: UUID(), taskID: task.id, startAt: Int64(index), endAt: Int64(index + 1))
             }, activeTimer: nil, pendingSleepInterval: nil)
@@ -525,7 +525,7 @@ extension ReportsTests {
             TaskRecord(id: outsider, projectID: otherProject, name: "Other")
         ]
         let state = LibrarySnapshot(
-            schemaVersion: 2, revision: 9,
+            schemaVersion: 3, revision: 9,
             projects: [project, Project(id: otherProject, name: "Other", hourlyRate: 1, currencyCode: "USD")],
             tasks: tasks,
             entries: [
@@ -580,7 +580,7 @@ extension ReportsTests {
             TaskRecord(id: leaf, projectID: projectID, name: "Leaf")
         ]
         let archived = LibrarySnapshot(
-            schemaVersion: 2, revision: 0, projects: [project], tasks: tasks,
+            schemaVersion: 3, revision: 0, projects: [project], tasks: tasks,
             entries: [TimeEntry(id: UUID(), taskID: leaf, startAt: 0, endAt: 10)],
             activeTimer: nil, pendingSleepInterval: nil)
         let report = try ReportProjection.project(
@@ -595,7 +595,7 @@ extension ReportsTests {
             calendar: reportCalendar(), scopeTaskID: leaf)
         #expect(historical.project.isArchived && historical.total.closedSeconds == 10)
         let live = LibrarySnapshot(
-            schemaVersion: 2, revision: 0,
+            schemaVersion: 3, revision: 0,
             projects: [Project(id: projectID, name: "Client", hourlyRate: 1, currencyCode: "EUR")], tasks: tasks,
             entries: [TimeEntry(id: open, taskID: leaf, startAt: 100, endAt: nil)],
             activeTimer: ActiveTimer(entryID: open, checkpointAt: 100), pendingSleepInterval: nil)
@@ -624,7 +624,7 @@ extension ReportsTests {
             TimeEntry(id: UUID(), taskID: outside, startAt: -1, endAt: .max - 1)
         ]
         let state = LibrarySnapshot(
-            schemaVersion: 2, revision: 0,
+            schemaVersion: 3, revision: 0,
             projects: [Project(id: projectID, name: "Client", hourlyRate: 1, currencyCode: "EUR")], tasks: tasks,
             entries: rows, activeTimer: nil, pendingSleepInterval: nil)
         #expect(SnapshotValidator.violations(in: state).isEmpty)

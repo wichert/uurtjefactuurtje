@@ -37,7 +37,7 @@ public enum SnapshotValidator {
             return [Violation(.duplicateID)]
         }
         var errors: [Violation] = []
-        if snapshot.schemaVersion != 2 || snapshot.revision < 0 { errors.append(Violation(.metadata)) }
+        if snapshot.schemaVersion != 3 || snapshot.revision < 0 { errors.append(Violation(.metadata)) }
         let projects = Dictionary(uniqueKeysWithValues: snapshot.projects.map { ($0.id, $0) })
         let tasks = Dictionary(uniqueKeysWithValues: snapshot.tasks.map { ($0.id, $0) })
         let currencies = Set(Locale.commonISOCurrencyCodes)

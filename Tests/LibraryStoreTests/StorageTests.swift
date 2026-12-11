@@ -37,7 +37,7 @@ private func addProject(_ store: isolated Storage, id: String, name: String = "C
             #expect(try Data(contentsOf: url) == original)
             let store = try Storage(privateDatabaseAt: url)
             let snapshot = try await store.snapshot()
-            #expect(snapshot.schemaVersion == 2 && snapshot.revision == 0 && snapshot.projects.isEmpty)
+            #expect(snapshot.schemaVersion == 3 && snapshot.revision == 0 && snapshot.projects.isEmpty)
             await store.close()
             await #expect(throws: StorageError.unavailable) { try await store.snapshot() }
             let reopened = try Storage(privateDatabaseAt: url)
@@ -73,7 +73,7 @@ private func addProject(_ store: isolated Storage, id: String, name: String = "C
         for mutation in [
             "CREATE VIEW extra AS SELECT * FROM projects",
             "DROP TRIGGER active_timer_insert_valid",
-            "UPDATE library_metadata SET schema_version=3",
+            "UPDATE library_metadata SET schema_version=4",
             "INSERT INTO projects VALUES ('ABC', 'Client', '1', 'EUR', 0)",
             "INSERT INTO projects VALUES ('00000000-0000-0000-0000-000000000001', 'Client', '01', 'EUR', 0)",
             "INSERT INTO projects VALUES ('00000000-0000-0000-0000-000000000001', CAST(x'ff' AS TEXT), '1', 'EUR', 0)",
@@ -188,7 +188,7 @@ private func addProject(_ store: isolated Storage, id: String, name: String = "C
                     "INSERT INTO tasks (id, project_id, name) VALUES (?, ?, ?)",
                     bindings: [.text(parent), .text(project), .text("Generic")], expectedChanges: 1)
                 try statement.runCommand(
-                    "INSERT INTO time_entries VALUES (?, ?, ?, NULL)",
+                    "INSERT INTO time_entries VALUES (?, ?, ?, NULL, '')",
                     bindings: [
                         .text(entry),
                         .text(parent), .integer(10)
@@ -316,7 +316,7 @@ extension StorageTests {
             """)
         let library = try await Library.open(at: root)
         let value = try await library.snapshot()
-        #expect(value.schemaVersion == 2 && value.revision == 7)
+        #expect(value.schemaVersion == 3 && value.revision == 7)
         #expect(value.tasks.first { $0.id == parent }?.budgetMinutes == nil)
         #expect(value.tasks.first { $0.id == leaf }?.budgetMinutes == 90)
         #expect(value.tasks.first { $0.id == one }?.budgetMinutes == 1)
@@ -337,7 +337,7 @@ extension StorageTests {
         let reopened = try await Library.open(at: root)
         #expect(try await reopened.snapshot() == value)
         await reopened.close()
-        // Opening through Storage checks the exact v2 allowlist, all indexes/triggers included.
+        // Opening through Storage checks the exact current allowlist, all indexes/triggers included.
         let checked = try Storage(privateDatabaseAt: url)
         #expect(try await checked.snapshot() == value)
         await checked.close()

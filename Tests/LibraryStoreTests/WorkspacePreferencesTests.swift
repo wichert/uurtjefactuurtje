@@ -189,7 +189,7 @@ private final class PreferenceObservation: @unchecked Sendable {
         let task = UUID()
         let entry = UUID()
         let before = LibrarySnapshot(
-            schemaVersion: 2, revision: 12,
+            schemaVersion: 3, revision: 12,
             projects: [Project(id: project, name: "Client", hourlyRate: 25, currencyCode: "EUR")],
             tasks: [
                 TaskRecord(id: task, projectID: project, name: "Work", budgetMinutes: 100, lastWarnedThreshold: .eighty)

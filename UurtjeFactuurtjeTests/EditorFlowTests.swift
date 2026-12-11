@@ -271,7 +271,7 @@ import Testing
         let owner = TaskRecord(id: UUID(), projectID: project.id, name: "Leaf")
         let pending = PendingSleepInterval(id: UUID(), taskID: owner.id, sleepAt: 100, wakeAt: nil)
         let statement = LibrarySnapshot(
-            schemaVersion: 2, revision: 0, projects: [project], tasks: [owner],
+            schemaVersion: 3, revision: 0, projects: [project], tasks: [owner],
             entries: [], activeTimer: nil, pendingSleepInterval: pending)
         #expect(throws: (any Error).self) { try SleepPlanner.include(pending, endAt: nil, in: statement) }
         var utc = Calendar(identifier: .gregorian)
@@ -294,7 +294,7 @@ import Testing
         #expect(try SleepPlanner.include(pending, endAt: explicitInstant, in: statement).pending == pending)
         let known = PendingSleepInterval(id: UUID(), taskID: owner.id, sleepAt: 100, wakeAt: 217)
         let knownSnapshot = LibrarySnapshot(
-            schemaVersion: 2, revision: 0, projects: [project], tasks: [owner],
+            schemaVersion: 3, revision: 0, projects: [project], tasks: [owner],
             entries: [], activeTimer: nil, pendingSleepInterval: known)
         let knownPlan = try SleepPlanner.include(known, endAt: nil, in: knownSnapshot)
         switch knownPlan.correction.draft {
@@ -310,7 +310,7 @@ import Testing
         let entry = TimeEntry(id: UUID(), taskID: owner.id, startAt: 10, endAt: nil)
         let active = ActiveTimer(entryID: entry.id, checkpointAt: 90)
         let interrupted = LibrarySnapshot(
-            schemaVersion: 2, revision: 0, projects: [project], tasks: [owner],
+            schemaVersion: 3, revision: 0, projects: [project], tasks: [owner],
             entries: [entry], activeTimer: active, pendingSleepInterval: nil)
         #expect(try SleepPlanner.interruption(endAt: 90, in: interrupted).requestedEnd == 90)
         #expect(try SleepPlanner.interruption(endAt: nil, in: interrupted).correction == nil)

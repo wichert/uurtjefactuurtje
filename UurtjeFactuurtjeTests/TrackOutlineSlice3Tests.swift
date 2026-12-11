@@ -198,7 +198,7 @@ import Testing
             func snapshot(tasks: [TaskRecord], entries: [TimeEntry], active: ActiveTimer? = nil)
                 -> LibrarySnapshot {
                 LibrarySnapshot(
-                    schemaVersion: 2, revision: base.revision, projects: base.projects,
+                    schemaVersion: 3, revision: base.revision, projects: base.projects,
                     tasks: tasks, entries: entries, activeTimer: active, pendingSleepInterval: nil)
             }
             let huge = TimeEntry(id: UUID(), taskID: first, startAt: 0, endAt: Int64.max)

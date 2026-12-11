@@ -103,7 +103,7 @@ import Testing
             let crossing = TimeEntry(id: UUID(), taskID: owner, startAt: lowerBound - 60, endAt: upperBound + 60)
             let adjacent = TimeEntry(id: UUID(), taskID: owner, startAt: lowerBound - 120, endAt: lowerBound)
             let statement = LibrarySnapshot(
-                schemaVersion: 2, revision: 0, projects: [], tasks: [],
+                schemaVersion: 3, revision: 0, projects: [], tasks: [],
                 entries: [crossing, adjacent], activeTimer: nil, pendingSleepInterval: nil)
             let rows = TrackPresentation.todayEntries(in: statement, now: noon, calendar: calendar)
             #expect(rows == [crossing])
